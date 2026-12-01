@@ -47,19 +47,49 @@ CREATE TABLE IF NOT EXISTS `role_permissions` (
 CREATE TABLE IF NOT EXISTS `admins` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `name` VARCHAR(120) NOT NULL,
+  `username` VARCHAR(80) DEFAULT NULL,
   `email` VARCHAR(180) NOT NULL,
   `password_hash` VARCHAR(255) NOT NULL,
   `role_id` INT UNSIGNED NOT NULL,
   `avatar_url` VARCHAR(500) DEFAULT NULL,
   `phone` VARCHAR(30) DEFAULT NULL,
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `must_change_password` TINYINT(1) NOT NULL DEFAULT 0,
+  `session_version` INT UNSIGNED NOT NULL DEFAULT 1,
   `last_login_at` TIMESTAMP NULL DEFAULT NULL,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_admins_email` (`email`),
+  UNIQUE KEY `uq_admins_username` (`username`),
   KEY `idx_admins_role` (`role_id`),
   CONSTRAINT `fk_admins_role` FOREIGN KEY (`role_id`) REFERENCES `roles` (`id`) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 4b. User-level Permission Overrides (Allow / Restrict specific permissions per user)
+CREATE TABLE IF NOT EXISTS `admin_user_permissions` (
+  `admin_id` INT UNSIGNED NOT NULL,
+  `permission_id` INT UNSIGNED NOT NULL,
+  `effect` ENUM('allow','deny') NOT NULL DEFAULT 'allow',
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`admin_id`, `permission_id`),
+  CONSTRAINT `fk_aup_admin` FOREIGN KEY (`admin_id`) REFERENCES `admins` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_aup_perm` FOREIGN KEY (`permission_id`) REFERENCES `permissions` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 4c. Admin & Customer Data Bank Login History
+CREATE TABLE IF NOT EXISTS `admin_login_history` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `admin_id` INT UNSIGNED DEFAULT NULL,
+  `identifier` VARCHAR(180) NOT NULL,
+  `status` ENUM('SUCCESS','FAILED','PASSWORD_CHANGED','SESSION_REVOKED') NOT NULL DEFAULT 'SUCCESS',
+  `ip_address` VARCHAR(60) DEFAULT NULL,
+  `user_agent` VARCHAR(255) DEFAULT NULL,
+  `portal` VARCHAR(40) NOT NULL DEFAULT 'admin',
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_login_hist_admin` (`admin_id`, `created_at`),
+  CONSTRAINT `fk_login_hist_admin` FOREIGN KEY (`admin_id`) REFERENCES `admins` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 5. Website Settings (key-value grouped settings for branding, contact, appearance, footer, global SEO)
@@ -541,6 +571,247 @@ CREATE TABLE IF NOT EXISTS `customer_registrations` (
   KEY `idx_cust_email` (`email`),
   KEY `idx_cust_reg_date` (`registration_date`),
   CONSTRAINT `fk_cust_assigned` FOREIGN KEY (`assigned_to`) REFERENCES `admins` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================================
+-- GROWTH REALTECH — CUSTOMER DATA BANK MODULE (Normalized Schema v1)
+-- ============================================================================
+
+-- 28. Transactional ID Sequences (GR-DID-XXX, GR-CUSID-XXX, GR-SUB-XXX)
+CREATE TABLE IF NOT EXISTS `customer_bank_id_sequences` (
+  `seq_key` VARCHAR(40) NOT NULL,
+  `prefix` VARCHAR(30) NOT NULL,
+  `current_val` INT UNSIGNED NOT NULL DEFAULT 0,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`seq_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 29. Customer Data Bank Projects Master
+CREATE TABLE IF NOT EXISTS `customer_bank_projects` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `project_name` VARCHAR(180) NOT NULL,
+  `normalized_name` VARCHAR(180) NOT NULL,
+  `developer_name` VARCHAR(160) DEFAULT NULL,
+  `location` VARCHAR(255) DEFAULT NULL,
+  `sector` VARCHAR(120) DEFAULT NULL,
+  `full_address` VARCHAR(500) DEFAULT NULL,
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `created_by` INT UNSIGNED DEFAULT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cb_project_norm` (`normalized_name`),
+  KEY `idx_cb_project_active` (`is_active`, `project_name`),
+  CONSTRAINT `fk_cb_proj_creator` FOREIGN KEY (`created_by`) REFERENCES `admins` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 30. Customer Data Bank Properties / Units Master (1 Project -> N Units)
+CREATE TABLE IF NOT EXISTS `customer_bank_properties` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `project_id` INT UNSIGNED NOT NULL,
+  `unit_number` VARCHAR(100) NOT NULL,
+  `tower_floor` VARCHAR(120) DEFAULT NULL,
+  `property_type` VARCHAR(80) NOT NULL,
+  `size_value` VARCHAR(80) DEFAULT NULL,
+  `size_numeric` DECIMAL(12,2) DEFAULT NULL,
+  `size_unit` VARCHAR(40) NOT NULL DEFAULT 'Sq. Ft.',
+  `complete_property_details` TEXT NOT NULL,
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `created_by` INT UNSIGNED DEFAULT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cb_project_unit` (`project_id`, `unit_number`),
+  KEY `idx_cb_prop_type` (`property_type`, `is_active`),
+  KEY `idx_cb_prop_size` (`size_numeric`),
+  CONSTRAINT `fk_cb_prop_project` FOREIGN KEY (`project_id`) REFERENCES `customer_bank_projects` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_cb_prop_creator` FOREIGN KEY (`created_by`) REFERENCES `admins` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 31. Customer Data Bank Deals (1 Property -> N Deals over time)
+CREATE TABLE IF NOT EXISTS `customer_bank_deals` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `deal_code` VARCHAR(40) NOT NULL,
+  `property_id` INT UNSIGNED NOT NULL,
+  `project_id` INT UNSIGNED NOT NULL,
+  `project_name_snapshot` VARCHAR(180) NOT NULL,
+  `unit_number_snapshot` VARCHAR(100) NOT NULL,
+  `complete_property_details` TEXT NOT NULL,
+  `property_type` VARCHAR(80) NOT NULL,
+  `property_size_display` VARCHAR(80) DEFAULT NULL,
+  `property_size_numeric` DECIMAL(12,2) DEFAULT NULL,
+  `property_size_unit` VARCHAR(40) NOT NULL DEFAULT 'Sq. Ft.',
+  `deal_type` VARCHAR(60) NOT NULL DEFAULT 'Fresh',
+  `deal_date` DATE DEFAULT NULL,
+  `deal_status` VARCHAR(60) NOT NULL DEFAULT 'In Progress',
+  `remarks` TEXT DEFAULT NULL,
+  `is_archived` TINYINT(1) NOT NULL DEFAULT 0,
+  `created_by` INT UNSIGNED DEFAULT NULL,
+  `updated_by` INT UNSIGNED DEFAULT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cb_deal_code` (`deal_code`),
+  KEY `idx_cb_deal_filters` (`deal_status`, `deal_type`, `deal_date`, `is_archived`),
+  KEY `idx_cb_deal_project_prop` (`project_id`, `property_id`),
+  CONSTRAINT `fk_cb_deal_property` FOREIGN KEY (`property_id`) REFERENCES `customer_bank_properties` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_cb_deal_project` FOREIGN KEY (`project_id`) REFERENCES `customer_bank_projects` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_cb_deal_creator` FOREIGN KEY (`created_by`) REFERENCES `admins` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_cb_deal_updater` FOREIGN KEY (`updated_by`) REFERENCES `admins` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 32. Customer Data Bank Customers (Encrypted PAN & Aadhaar + Masked Copies)
+CREATE TABLE IF NOT EXISTS `customer_bank_customers` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `customer_code` VARCHAR(40) NOT NULL,
+  `customer_name` VARCHAR(180) NOT NULL,
+  `father_husband_name` VARCHAR(180) DEFAULT NULL,
+  `pan_masked` VARCHAR(24) DEFAULT NULL,
+  `pan_encrypted` TEXT DEFAULT NULL,
+  `pan_hash` VARCHAR(128) DEFAULT NULL,
+  `aadhaar_last4` VARCHAR(8) DEFAULT NULL,
+  `aadhaar_masked` VARCHAR(32) DEFAULT NULL,
+  `aadhaar_encrypted` TEXT DEFAULT NULL,
+  `aadhaar_hash` VARCHAR(128) DEFAULT NULL,
+  `aadhaar_consent_note` VARCHAR(255) DEFAULT NULL,
+  `complete_address` TEXT DEFAULT NULL,
+  `phone_number` VARCHAR(40) NOT NULL,
+  `email_id` VARCHAR(180) DEFAULT NULL,
+  `is_archived` TINYINT(1) NOT NULL DEFAULT 0,
+  `created_by` INT UNSIGNED DEFAULT NULL,
+  `updated_by` INT UNSIGNED DEFAULT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cb_customer_code` (`customer_code`),
+  KEY `idx_cb_cust_name` (`customer_name`),
+  KEY `idx_cb_cust_phone` (`phone_number`),
+  KEY `idx_cb_cust_pan_hash` (`pan_hash`),
+  KEY `idx_cb_cust_aadhaar_hash` (`aadhaar_hash`),
+  KEY `idx_cb_cust_archived` (`is_archived`),
+  CONSTRAINT `fk_cb_cust_creator` FOREIGN KEY (`created_by`) REFERENCES `admins` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_cb_cust_updater` FOREIGN KEY (`updated_by`) REFERENCES `admins` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 33. Deal <-> Customer Junction (N Buyers & N Sellers per Deal, N Deals per Customer)
+CREATE TABLE IF NOT EXISTS `customer_bank_deal_customers` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `deal_id` INT UNSIGNED NOT NULL,
+  `customer_id` INT UNSIGNED NOT NULL,
+  `customer_type` VARCHAR(40) NOT NULL DEFAULT 'Buyer',
+  `sort_order` INT NOT NULL DEFAULT 0,
+  `is_archived` TINYINT(1) NOT NULL DEFAULT 0,
+  `created_by` INT UNSIGNED DEFAULT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cb_deal_customer_role` (`deal_id`, `customer_id`, `customer_type`),
+  KEY `idx_cb_dc_customer` (`customer_id`),
+  KEY `idx_cb_dc_type` (`customer_type`, `is_archived`),
+  CONSTRAINT `fk_cb_dc_deal` FOREIGN KEY (`deal_id`) REFERENCES `customer_bank_deals` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_cb_dc_customer` FOREIGN KEY (`customer_id`) REFERENCES `customer_bank_customers` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_cb_dc_creator` FOREIGN KEY (`created_by`) REFERENCES `admins` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 34. Dynamic Searchable Dropdown Options
+CREATE TABLE IF NOT EXISTS `customer_bank_dropdown_options` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `category` VARCHAR(60) NOT NULL,
+  `option_label` VARCHAR(120) NOT NULL,
+  `option_value` VARCHAR(120) NOT NULL,
+  `sort_order` INT NOT NULL DEFAULT 0,
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+  `is_system` TINYINT(1) NOT NULL DEFAULT 0,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cb_dropdown_cat_val` (`category`, `option_value`),
+  KEY `idx_cb_dropdown_order` (`category`, `is_active`, `sort_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 35. Secure Shareable Client Form Links (Only SHA-256 Token Hashes Stored)
+CREATE TABLE IF NOT EXISTS `customer_bank_form_links` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `token_hash` VARCHAR(128) NOT NULL,
+  `token_prefix` VARCHAR(16) NOT NULL,
+  `deal_id` INT UNSIGNED NOT NULL,
+  `customer_type` VARCHAR(40) NOT NULL DEFAULT 'Buyer',
+  `require_otp` TINYINT(1) NOT NULL DEFAULT 0,
+  `collect_pan` TINYINT(1) NOT NULL DEFAULT 1,
+  `collect_aadhaar` TINYINT(1) NOT NULL DEFAULT 0,
+  `status` ENUM('Link Generated','Opened','Submitted','Under Review','Approved','Rejected','Expired','Revoked') NOT NULL DEFAULT 'Link Generated',
+  `expires_at` DATETIME NOT NULL,
+  `opened_at` DATETIME DEFAULT NULL,
+  `submitted_at` DATETIME DEFAULT NULL,
+  `revoked_at` DATETIME DEFAULT NULL,
+  `created_by` INT UNSIGNED DEFAULT NULL,
+  `notes` VARCHAR(255) DEFAULT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cb_form_link_hash` (`token_hash`),
+  KEY `idx_cb_form_link_deal` (`deal_id`, `status`),
+  KEY `idx_cb_form_link_expires` (`expires_at`),
+  CONSTRAINT `fk_cb_link_deal` FOREIGN KEY (`deal_id`) REFERENCES `customer_bank_deals` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_cb_link_creator` FOREIGN KEY (`created_by`) REFERENCES `admins` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 36. Client External Form Submissions & Review Queue
+CREATE TABLE IF NOT EXISTS `customer_bank_submissions` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `reference_code` VARCHAR(40) NOT NULL,
+  `form_link_id` INT UNSIGNED NOT NULL,
+  `deal_id` INT UNSIGNED NOT NULL,
+  `customer_type` VARCHAR(40) NOT NULL DEFAULT 'Buyer',
+  `customer_name` VARCHAR(180) NOT NULL,
+  `father_husband_name` VARCHAR(180) DEFAULT NULL,
+  `phone_number` VARCHAR(40) NOT NULL,
+  `email_id` VARCHAR(180) DEFAULT NULL,
+  `complete_address` TEXT NOT NULL,
+  `pan_masked` VARCHAR(24) DEFAULT NULL,
+  `pan_encrypted` TEXT DEFAULT NULL,
+  `pan_hash` VARCHAR(128) DEFAULT NULL,
+  `aadhaar_last4` VARCHAR(8) DEFAULT NULL,
+  `aadhaar_masked` VARCHAR(32) DEFAULT NULL,
+  `aadhaar_encrypted` TEXT DEFAULT NULL,
+  `aadhaar_hash` VARCHAR(128) DEFAULT NULL,
+  `otp_verified` TINYINT(1) NOT NULL DEFAULT 0,
+  `consent_given` TINYINT(1) NOT NULL DEFAULT 1,
+  `submission_ip` VARCHAR(60) DEFAULT NULL,
+  `review_status` ENUM('Submitted','Under Review','Approved','Rejected') NOT NULL DEFAULT 'Submitted',
+  `review_notes` TEXT DEFAULT NULL,
+  `reviewed_by` INT UNSIGNED DEFAULT NULL,
+  `reviewed_at` DATETIME DEFAULT NULL,
+  `approved_customer_id` INT UNSIGNED DEFAULT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_cb_sub_ref` (`reference_code`),
+  UNIQUE KEY `uq_cb_sub_link` (`form_link_id`),
+  KEY `idx_cb_sub_status` (`review_status`, `created_at`),
+  CONSTRAINT `fk_cb_sub_link` FOREIGN KEY (`form_link_id`) REFERENCES `customer_bank_form_links` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_cb_sub_deal` FOREIGN KEY (`deal_id`) REFERENCES `customer_bank_deals` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_cb_sub_reviewer` FOREIGN KEY (`reviewed_by`) REFERENCES `admins` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_cb_sub_approved_cust` FOREIGN KEY (`approved_customer_id`) REFERENCES `customer_bank_customers` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 37. Immutable Audit Logs for Customer Data Bank & Sensitive Field Access
+CREATE TABLE IF NOT EXISTS `customer_bank_audit_logs` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `actor_id` INT UNSIGNED DEFAULT NULL,
+  `actor_name` VARCHAR(140) DEFAULT NULL,
+  `actor_role` VARCHAR(80) DEFAULT NULL,
+  `action` VARCHAR(100) NOT NULL,
+  `entity_type` VARCHAR(60) NOT NULL,
+  `entity_id` VARCHAR(80) DEFAULT NULL,
+  `details` TEXT DEFAULT NULL,
+  `ip_address` VARCHAR(60) DEFAULT NULL,
+  `user_agent` VARCHAR(255) DEFAULT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_cb_audit_created` (`created_at`),
+  KEY `idx_cb_audit_entity` (`entity_type`, `entity_id`),
+  CONSTRAINT `fk_cb_audit_actor` FOREIGN KEY (`actor_id`) REFERENCES `admins` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;

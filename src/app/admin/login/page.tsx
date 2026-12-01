@@ -25,6 +25,9 @@ export default function AdminLoginPage() {
       const data = await res.json();
       if (!res.ok) {
         setError(data.error || "Authentication failed");
+      } else if (data.admin?.roleSlug === "customer_data_bank_user") {
+        router.push("/customer/data/bank");
+        router.refresh();
       } else {
         router.push("/admin");
         router.refresh();

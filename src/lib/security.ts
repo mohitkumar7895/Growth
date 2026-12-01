@@ -51,11 +51,17 @@ export function apiError(err: unknown, fallbackMessage = "An unexpected error oc
     if (err.message === "UNAUTHORIZED") {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
+    if (err.message === "MUST_CHANGE_PASSWORD") {
+      return NextResponse.json(
+        { error: "Password change required on first login", code: "MUST_CHANGE_PASSWORD" },
+        { status: 403 }
+      );
+    }
     if (err.message === "FORBIDDEN") {
       return NextResponse.json({ error: "Insufficient permissions for this action" }, { status: 403 });
     }
     if (err.message.includes("ER_DUP_ENTRY")) {
-      return NextResponse.json({ error: "A record with this unique slug or email already exists" }, { status: 409 });
+      return NextResponse.json({ error: "A record with this unique identifier already exists" }, { status: 409 });
     }
   }
   console.error("[API Error]", err);

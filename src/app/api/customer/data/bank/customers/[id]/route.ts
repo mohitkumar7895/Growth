@@ -1,0 +1,214 @@
+import { NextRequest, NextResponse } from "next/server";
+import { query, queryOne, execute } from "@/lib/db";
+import { requireCustomerBankUser } from "@/lib/auth";
+import {
+  ensureCustomerBankSchema,
+  logCustomerBankAudit,
+  packSensitiveIds,
+} from "@/lib/customerBankDb";
+import { cbUpdateCustomerSchema } from "@/lib/customerBankValidations";
+import { apiError, getClientIp } from "@/lib/security";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    await requireCustomerBankUser("customer_bank.view");
+    await ensureCustomerBankSchema();
+
+    const { id } = await context.params;
+    const customerId = Number(id);
+    if (!Number.isInteger(customerId) || customerId <= 0) {
+      return NextResponse.json({ error: "Invalid customer ID" }, { status: 400 });
+    }
+
+    const customer = await queryOne<Record<string, unknown>>(
+      `SELECT id, customer_code, customer_name, father_husband_name,
+              pan_masked, aadhaar_last4, aadhaar_masked, aadhaar_consent_note,
+              complete_address, phone_number, email_id, is_archived,
+              created_at, updated_at
+       FROM customer_bank_customers
+       WHERE id = ?
+       LIMIT 1`,
+      [customerId]
+    );
+
+    if (!customer) {
+      return NextResponse.json({ error: "Customer not found" }, { status: 404 });
+    }
+
+    const deals = await query<Record<string, unknown>>(
+      `SELECT dc.id AS deal_customer_id, dc.customer_type, dc.is_archived AS link_archived,
+              d.id AS deal_id, d.deal_code, d.project_id, d.property_id,
+              d.project_name_snapshot AS project_name, d.unit_number_snapshot AS unit_number,
+              d.complete_property_details, d.property_type,
+              d.property_size_display AS property_size, d.property_size_unit,
+              d.deal_type, DATE_FORMAT(d.deal_date, '%Y-%m-%d') AS deal_date,
+              d.deal_status, d.remarks
+       FROM customer_bank_deal_customers dc
+       JOIN customer_bank_deals d ON d.id = dc.deal_id
+       WHERE dc.customer_id = ? AND dc.is_archived = 0
+       ORDER BY d.created_at DESC`,
+      [customerId]
+    );
+
+    // Fetch co-participants for all deals this customer belongs to
+    const dealIds = deals.map((d) => Number(d.deal_id));
+    let coParticipants: Array<Record<string, unknown>> = [];
+    if (dealIds.length > 0) {
+      const ph = dealIds.map(() => "?").join(",");
+      coParticipants = await query<Record<string, unknown>>(
+        `SELECT dc.deal_id, dc.customer_type, c.id AS customer_id, c.customer_code, c.customer_name, c.phone_number
+         FROM customer_bank_deal_customers dc
+         JOIN customer_bank_customers c ON c.id = dc.customer_id
+         WHERE dc.deal_id IN (${ph}) AND dc.is_archived = 0 AND c.is_archived = 0`,
+        dealIds
+      );
+    }
+
+    return NextResponse.json(
+      { customer, deals, coParticipants },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (err) {
+    return apiError(err, "Failed to load customer details");
+  }
+}
+
+export async function PUT(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const actor = await requireCustomerBankUser("customer_bank.edit");
+    await ensureCustomerBankSchema();
+
+    const { id } = await context.params;
+    const customerId = Number(id);
+    if (!Number.isInteger(customerId) || customerId <= 0) {
+      return NextResponse.json({ error: "Invalid customer ID" }, { status: 400 });
+    }
+
+    const existing = await queryOne<Record<string, unknown>>(
+      `SELECT * FROM customer_bank_customers WHERE id = ? LIMIT 1`,
+      [customerId]
+    );
+    if (!existing) {
+      return NextResponse.json({ error: "Customer not found" }, { status: 404 });
+    }
+
+    const body = await req.json();
+    const parsed = cbUpdateCustomerSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Invalid customer fields" },
+        { status: 400 }
+      );
+    }
+
+    const d = parsed.data;
+    const packed = packSensitiveIds({
+      pan: d.pan_number,
+      aadhaar: d.aadhaar_number,
+      existing: {
+        pan_masked: existing.pan_masked as string | null,
+        pan_encrypted: existing.pan_encrypted as string | null,
+        pan_hash: existing.pan_hash as string | null,
+        aadhaar_last4: existing.aadhaar_last4 as string | null,
+        aadhaar_masked: existing.aadhaar_masked as string | null,
+        aadhaar_encrypted: existing.aadhaar_encrypted as string | null,
+        aadhaar_hash: existing.aadhaar_hash as string | null,
+      },
+    });
+
+    await execute(
+      `UPDATE customer_bank_customers
+       SET customer_name = ?, father_husband_name = ?,
+           pan_masked = ?, pan_encrypted = ?, pan_hash = ?,
+           aadhaar_last4 = ?, aadhaar_masked = ?, aadhaar_encrypted = ?, aadhaar_hash = ?,
+           aadhaar_consent_note = ?, complete_address = ?, phone_number = ?, email_id = ?,
+           updated_by = ?
+       WHERE id = ?`,
+      [
+        d.customer_name.trim(),
+        d.father_husband_name?.trim() || null,
+        packed.pan_masked,
+        packed.pan_encrypted,
+        packed.pan_hash,
+        packed.aadhaar_last4,
+        packed.aadhaar_masked,
+        packed.aadhaar_encrypted,
+        packed.aadhaar_hash,
+        d.aadhaar_consent_note?.trim() || (existing.aadhaar_consent_note as string | null) || null,
+        d.complete_address?.trim() || null,
+        d.phone_number.trim(),
+        d.email_id?.trim() || null,
+        actor.id,
+        customerId,
+      ]
+    );
+
+    if (Array.isArray(d.deal_customer_updates)) {
+      for (const u of d.deal_customer_updates) {
+        await execute(
+          `UPDATE customer_bank_deal_customers SET customer_type = ? WHERE id = ? AND customer_id = ?`,
+          [u.customer_type, u.deal_customer_id, customerId]
+        );
+      }
+    }
+
+    await logCustomerBankAudit({
+      actorId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.roleSlug,
+      action: "UPDATE_CUSTOMER",
+      entityType: "customer",
+      entityId: String(existing.customer_code),
+      details: `Updated customer '${d.customer_name.trim()}' (${existing.customer_code})`,
+      ipAddress: getClientIp(req),
+    });
+
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    return apiError(err, "Failed to update customer");
+  }
+}
+
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const actor = await requireCustomerBankUser("customer_bank.archive");
+    await ensureCustomerBankSchema();
+
+    const { id } = await context.params;
+    const customerId = Number(id);
+    const body = await req.json();
+    const archived = body?.is_archived ? 1 : 0;
+
+    await execute(
+      `UPDATE customer_bank_customers SET is_archived = ?, updated_by = ? WHERE id = ?`,
+      [archived, actor.id, customerId]
+    );
+
+    await logCustomerBankAudit({
+      actorId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.roleSlug,
+      action: archived ? "ARCHIVE_CUSTOMER" : "RESTORE_CUSTOMER",
+      entityType: "customer",
+      entityId: customerId,
+      details: `${archived ? "Archived" : "Restored"} customer #${customerId}`,
+      ipAddress: getClientIp(req),
+    });
+
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    return apiError(err, "Failed to update customer archive status");
+  }
+}

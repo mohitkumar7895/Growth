@@ -8,7 +8,8 @@ INSERT IGNORE INTO `roles` (`id`, `name`, `slug`, `description`) VALUES
 (1, 'Super Admin', 'super_admin', 'Full unrestricted access to all modules, settings, users, and security controls.'),
 (2, 'Admin', 'admin', 'Full operational management of website content, properties, projects, blogs, and leads.'),
 (3, 'Content Manager', 'content_manager', 'Manages homepage sections, blogs, categories, services, FAQs, media, and SEO.'),
-(4, 'Sales Manager', 'sales_manager', 'Manages client enquiries, contact submissions, follow-ups, and views properties/projects.');
+(4, 'Sales Manager', 'sales_manager', 'Manages client enquiries, contact submissions, follow-ups, and views properties/projects.'),
+(5, 'CUSTOMER_DATA_BANK_USER', 'customer_data_bank_user', 'Dedicated restricted operator role for the Growth Realtech Customer Data Bank module only.');
 
 -- 2. Permissions
 INSERT IGNORE INTO `permissions` (`id`, `name`, `slug`, `module`, `description`) VALUES
@@ -29,16 +30,28 @@ INSERT IGNORE INTO `permissions` (`id`, `name`, `slug`, `module`, `description`)
 (15, 'Manage SEO', 'seo.manage', 'seo', 'Manage global and page-level SEO and sitemap settings'),
 (16, 'Manage Legal Pages', 'legal.manage', 'legal', 'Edit Privacy Policy, Terms & Conditions, and Disclaimer'),
 (17, 'Manage Users & Roles', 'users.manage', 'users', 'Create and manage admin accounts and role permissions'),
-(18, 'View Activity Logs', 'logs.view', 'logs', 'Inspect system and admin audit activity logs');
+(18, 'View Activity Logs', 'logs.view', 'logs', 'Inspect system and admin audit activity logs'),
+(19, 'Customer Data Bank: View Dashboard & Records', 'customer_bank.view', 'customer_bank', 'Access Customer Data Bank dashboard, deals, projects, and masked customer table'),
+(20, 'Customer Data Bank: Create Deals & Customers', 'customer_bank.create', 'customer_bank', 'Create deals, buyers/sellers, projects, and units'),
+(21, 'Customer Data Bank: Edit Deals & Customers', 'customer_bank.edit', 'customer_bank', 'Edit customers, shared deal details, projects, and units'),
+(22, 'Customer Data Bank: Archive / Restore Records', 'customer_bank.archive', 'customer_bank', 'Archive or restore Customer Data Bank deals and customer records'),
+(23, 'Customer Data Bank: View Sensitive PAN / Aadhaar', 'customer_bank.sensitive.view', 'customer_bank', 'Decrypt and view full PAN & Aadhaar numbers (audited)'),
+(24, 'Customer Data Bank: Manage Client Form Links', 'customer_bank.links.manage', 'customer_bank', 'Generate, share, revoke, and regenerate client form links'),
+(25, 'Customer Data Bank: Review Client Submissions', 'customer_bank.submissions.review', 'customer_bank', 'Review, edit, approve, and reject external client form submissions'),
+(26, 'Customer Data Bank: Import Excel (.xlsx)', 'customer_bank.excel.import', 'customer_bank', 'Upload, validate, and import Excel Master Data sheets'),
+(27, 'Customer Data Bank: Export Masked Excel', 'customer_bank.excel.export', 'customer_bank', 'Export masked Master Data and Filter Excel workbooks'),
+(28, 'Customer Data Bank: Export Full Unmasked Excel', 'customer_bank.excel.export_sensitive', 'customer_bank', 'Export Excel workbooks containing unmasked PAN/Aadhaar (audited)'),
+(29, 'Customer Data Bank: Manage Dropdowns & Settings', 'customer_bank.dropdowns.manage', 'customer_bank', 'Configure Customer Data Bank dropdown options and module policies'),
+(30, 'Customer Data Bank: View Audit Logs', 'customer_bank.logs.view', 'customer_bank', 'Inspect Customer Data Bank & sensitive data access audit logs');
 
 -- 3. Role Permissions
 -- Super Admin gets all
 INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`)
 SELECT 1, id FROM `permissions`;
 
--- Admin gets all except users.manage
+-- Admin gets all except users.manage & unmasked sensitive export by default
 INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`)
-SELECT 2, id FROM `permissions` WHERE slug <> 'users.manage';
+SELECT 2, id FROM `permissions` WHERE slug NOT IN ('users.manage', 'customer_bank.excel.export_sensitive');
 
 -- Content Manager
 INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`) VALUES
@@ -47,6 +60,10 @@ INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`) VALUES
 -- Sales Manager
 INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`) VALUES
 (4, 1), (4, 13), (4, 14);
+
+-- CUSTOMER_DATA_BANK_USER gets dedicated Customer Data Bank permissions only (no CMS access)
+INSERT IGNORE INTO `role_permissions` (`role_id`, `permission_id`) VALUES
+(5, 19), (5, 20), (5, 21), (5, 24), (5, 25), (5, 26), (5, 27), (5, 29);
 
 -- 4. Website Settings
 INSERT INTO `website_settings` (`setting_key`, `setting_group`, `setting_value`, `value_type`) VALUES
@@ -859,3 +876,35 @@ INSERT IGNORE INTO `contact_submissions` (
 INSERT IGNORE INTO `notifications` (`id`, `title`, `message`, `type`, `link_url`, `is_read`) VALUES
 (1, 'New Property Enquiry', 'Siddharth Jain enquired about Industrial & Logistics Parcel (Jewar / Airport Region).', 'enquiry', '/admin/enquiries', 0),
 (2, 'New Contact Request', 'Meera Joshi submitted a Resale Valuation & Consultation request.', 'contact', '/admin/contacts', 0);
+
+-- 20. Customer Data Bank ID Sequences, Default Dropdown Options & Module Settings (Zero real PII)
+INSERT IGNORE INTO `customer_bank_id_sequences` (`seq_key`, `prefix`, `current_val`) VALUES
+('DEAL', 'GR-DID-', 0),
+('CUSTOMER', 'GR-CUSID-', 0),
+('SUBMISSION', 'GR-SUB-', 0);
+
+INSERT IGNORE INTO `customer_bank_dropdown_options` (`category`, `option_label`, `option_value`, `sort_order`, `is_active`, `is_system`) VALUES
+('customer_type', 'Buyer', 'Buyer', 1, 1, 1),
+('customer_type', 'Seller', 'Seller', 2, 1, 1),
+('deal_type', 'Fresh', 'Fresh', 1, 1, 1),
+('deal_type', 'Resale', 'Resale', 2, 1, 1),
+('property_type', 'Flat', 'Flat', 1, 1, 1),
+('property_type', 'Shop', 'Shop', 2, 1, 1),
+('property_type', 'Studio', 'Studio', 3, 1, 1),
+('property_type', 'Office', 'Office', 4, 1, 1),
+('property_type', 'Office Suit', 'Office Suit', 5, 1, 1),
+('property_type', 'Land', 'Land', 6, 1, 1),
+('property_type', 'Plot', 'Plot', 7, 1, 1),
+('deal_status', 'In Progress', 'In Progress', 1, 1, 1),
+('deal_status', 'Under Transfer', 'Under Transfer', 2, 1, 1),
+('deal_status', 'Completed', 'Completed', 3, 1, 1),
+('size_unit', 'Sq. Ft.', 'Sq. Ft.', 1, 1, 1),
+('size_unit', 'Sq. Meter', 'Sq. Meter', 2, 1, 1),
+('size_unit', 'Sq. Yard', 'Sq. Yard', 3, 1, 1);
+
+INSERT IGNORE INTO `website_settings` (`setting_key`, `setting_group`, `setting_value`, `value_type`) VALUES
+('cb_default_size_unit', 'customer_bank', 'Sq. Ft.', 'string'),
+('cb_default_link_expiry_hours', 'customer_bank', '72', 'string'),
+('cb_default_require_otp', 'customer_bank', 'false', 'boolean'),
+('cb_aadhaar_collection_mode', 'customer_bank', 'last4_only', 'string'),
+('cb_data_retention_days', 'customer_bank', '1825', 'string');

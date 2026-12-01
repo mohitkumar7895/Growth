@@ -3,6 +3,8 @@ import type { NextRequest } from "next/server";
 
 const SESSION_COOKIE_NAME =
   process.env.SESSION_COOKIE_NAME || "gr_admin_session";
+const CUSTOMER_BANK_SESSION_COOKIE_NAME =
+  process.env.CUSTOMER_BANK_SESSION_COOKIE_NAME || "gr_customer_bank_session";
 
 function getSecretString(): string {
   return (
@@ -22,20 +24,18 @@ function base64UrlToUint8Array(base64Url: string): Uint8Array {
   return bytes;
 }
 
-/**
- * Native Web Crypto HS256 JWT verifier for Edge Runtime (avoids jose Edge warnings).
- * Fully compatible with tokens signed by jose SignJWT(..., alg: 'HS256').
- */
-async function verifyHs256JwtEdge(token: string): Promise<boolean> {
+async function verifyHs256JwtEdge(
+  token: string
+): Promise<{ valid: boolean; role: string | null }> {
   try {
     const parts = token.split(".");
-    if (parts.length !== 3) return false;
+    if (parts.length !== 3) return { valid: false, role: null };
     const [headerB64, payloadB64, sigB64] = parts;
 
     const headerJson = JSON.parse(
       new TextDecoder().decode(base64UrlToUint8Array(headerB64))
     ) as { alg?: string };
-    if (headerJson.alg !== "HS256") return false;
+    if (headerJson.alg !== "HS256") return { valid: false, role: null };
 
     const key = await crypto.subtle.importKey(
       "raw",
@@ -53,56 +53,109 @@ async function verifyHs256JwtEdge(token: string): Promise<boolean> {
       sig as BufferSource,
       data
     );
-    if (!valid) return false;
+    if (!valid) return { valid: false, role: null };
 
     const payload = JSON.parse(
       new TextDecoder().decode(base64UrlToUint8Array(payloadB64))
-    ) as { exp?: number; sub?: string };
+    ) as { exp?: number; sub?: string; role?: string };
 
-    if (!payload.sub) return false;
+    if (!payload.sub) return { valid: false, role: null };
     if (typeof payload.exp === "number" && payload.exp * 1000 < Date.now()) {
-      return false;
+      return { valid: false, role: null };
     }
-    return true;
+    return { valid: true, role: payload.role || null };
   } catch {
-    return false;
+    return { valid: false, role: null };
   }
+}
+
+function applyNoIndex(res: NextResponse, noStore = false) {
+  res.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+  if (noStore) {
+    res.headers.set("Cache-Control", "private, no-store, no-cache, must-revalidate");
+  }
+  return res;
 }
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+  const cbToken = request.cookies.get(CUSTOMER_BANK_SESSION_COOKIE_NAME)?.value;
+  const reqHeaders = new Headers(request.headers);
+  reqHeaders.set("x-cb-pathname", pathname);
 
+  // 1. Public shared client submission form (/customer/data/bank/form/[token]) -> no admin login needed, but always noindex
+  if (pathname.startsWith("/customer/data/bank/form/")) {
+    return applyNoIndex(NextResponse.next({ request: { headers: reqHeaders } }), true);
+  }
+
+  // 2. Customer Data Bank protected routes (/customer/data/bank*) — uses its OWN dedicated session cookie
+  if (pathname.startsWith("/customer/data/bank")) {
+    if (pathname === "/customer/data/bank/login") {
+      return applyNoIndex(NextResponse.next({ request: { headers: reqHeaders } }), true);
+    }
+
+    if (!cbToken) {
+      const loginUrl = new URL("/customer/data/bank/login", request.url);
+      loginUrl.searchParams.set("redirect", pathname);
+      return applyNoIndex(NextResponse.redirect(loginUrl), true);
+    }
+
+    const verified = await verifyHs256JwtEdge(cbToken);
+    if (verified.valid) {
+      return applyNoIndex(NextResponse.next({ request: { headers: reqHeaders } }), true);
+    }
+
+    const loginUrl = new URL("/customer/data/bank/login", request.url);
+    loginUrl.searchParams.set("redirect", pathname);
+    const res = NextResponse.redirect(loginUrl);
+    res.cookies.delete(CUSTOMER_BANK_SESSION_COOKIE_NAME);
+    return applyNoIndex(res, true);
+  }
+
+  // 3. Existing Admin CMS routes (/admin*)
   if (pathname.startsWith("/admin")) {
-    const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-
     if (pathname === "/admin/login") {
-      if (token && (await verifyHs256JwtEdge(token))) {
-        return NextResponse.redirect(new URL("/admin", request.url));
+      if (token) {
+        const verified = await verifyHs256JwtEdge(token);
+        if (verified.valid) {
+          const target =
+            verified.role === "customer_data_bank_user"
+              ? "/customer/data/bank"
+              : "/admin";
+          return applyNoIndex(NextResponse.redirect(new URL(target, request.url)));
+        }
       }
-      return NextResponse.next();
+      return applyNoIndex(NextResponse.next());
     }
 
     if (!token) {
       const loginUrl = new URL("/admin/login", request.url);
       loginUrl.searchParams.set("redirect", pathname);
-      return NextResponse.redirect(loginUrl);
+      return applyNoIndex(NextResponse.redirect(loginUrl));
     }
 
-    const valid = await verifyHs256JwtEdge(token);
-    if (valid) {
-      return NextResponse.next();
+    const verified = await verifyHs256JwtEdge(token);
+    if (verified.valid) {
+      // Dedicated CUSTOMER_DATA_BANK_USER must NEVER access unrelated website admin CMS
+      if (verified.role === "customer_data_bank_user") {
+        return applyNoIndex(
+          NextResponse.redirect(new URL("/customer/data/bank", request.url))
+        );
+      }
+      return applyNoIndex(NextResponse.next());
     }
 
     const loginUrl = new URL("/admin/login", request.url);
     loginUrl.searchParams.set("redirect", pathname);
     const res = NextResponse.redirect(loginUrl);
     res.cookies.delete(SESSION_COOKIE_NAME);
-    return res;
+    return applyNoIndex(res);
   }
 
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/admin/:path*"],
+  matcher: ["/admin/:path*", "/customer/data/bank/:path*", "/customer/data/bank"],
 };

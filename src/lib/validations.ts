@@ -1,9 +1,14 @@
 import { z } from "zod";
 
-export const loginSchema = z.object({
-  email: z.string().email("Please enter a valid email address"),
-  password: z.string().min(6, "Password must be at least 6 characters"),
-});
+export const loginSchema = z
+  .object({
+    identifier: z.string().trim().min(2, "Username or email is required").optional(),
+    email: z.string().trim().min(2, "Username or email is required").optional(),
+    password: z.string().min(6, "Password must be at least 6 characters"),
+  })
+  .refine((d) => Boolean(d.identifier || d.email), {
+    message: "Please enter your username or email",
+  });
 
 export const enquirySchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 characters").max(140),

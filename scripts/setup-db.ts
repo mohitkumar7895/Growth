@@ -1,7 +1,9 @@
 import fs from "fs";
 import path from "path";
+import crypto from "crypto";
 import mysql from "mysql2/promise";
 import bcrypt from "bcryptjs";
+import { ensureCustomerBankSchema } from "../src/lib/customerBankDb";
 
 function loadEnvFile(filePath: string) {
   if (!fs.existsSync(filePath)) return;
@@ -107,21 +109,63 @@ async function main() {
     console.log("[DB Setup] Applying database/seed.sql...");
     await connection.query(seedSql);
 
+    // Run additive Customer Data Bank & RBAC migration BEFORE inserting/updating admins with new columns
+    await ensureCustomerBankSchema();
+
     const passwordHash = await bcrypt.hash(adminPassword, 12);
     await connection.execute(
-      `INSERT INTO admins (name, email, password_hash, role_id, is_active)
-       VALUES (?, ?, ?, 1, 1)
+      `INSERT INTO admins (name, username, email, password_hash, role_id, is_active, must_change_password)
+       VALUES (?, 'superadmin', ?, ?, 1, 1, 0)
        ON DUPLICATE KEY UPDATE
          name = VALUES(name),
+         username = COALESCE(username, 'superadmin'),
          password_hash = VALUES(password_hash),
          role_id = 1,
          is_active = 1`,
       [adminName, adminEmail, passwordHash]
     );
 
+    // Seed initial CUSTOMER_DATA_BANK_USER ('customerbank') if not present (password from env or secure generated temporary password)
+    const cbUsername = process.env.CUSTOMER_BANK_SEED_USERNAME || "customerbank";
+    const cbEmail = process.env.CUSTOMER_BANK_SEED_EMAIL || "customerbank@growthrealtech.in";
+    const [existingCbRows] = await connection.execute(
+      `SELECT id FROM admins WHERE username = ? OR email = ? LIMIT 1`,
+      [cbUsername, cbEmail]
+    );
+    const [cbRoleRows] = await connection.execute(
+      `SELECT id FROM roles WHERE slug = 'customer_data_bank_user' LIMIT 1`
+    );
+    const cbRoleId = (cbRoleRows as Array<{ id: number }>)[0]?.id || 5;
+
+    if ((existingCbRows as unknown[]).length === 0) {
+      const envCbPass = process.env.CUSTOMER_BANK_SEED_PASSWORD;
+      const generatedTemp =
+        envCbPass && envCbPass.length >= 8
+          ? envCbPass
+          : `${crypto.randomBytes(9).toString("base64url")}!9G`;
+      const cbHash = await bcrypt.hash(generatedTemp, 12);
+      await connection.execute(
+        `INSERT INTO admins (name, username, email, password_hash, role_id, is_active, must_change_password)
+         VALUES (?, ?, ?, ?, ?, 1, 1)`,
+        ["Customer Data Bank Operator", cbUsername, cbEmail, cbHash, cbRoleId]
+      );
+      console.log(
+        `[DB Setup] Initial CUSTOMER_DATA_BANK_USER created -> username: '${cbUsername}', email: '${cbEmail}', password: '${generatedTemp}' (password change required on first login)`
+      );
+    } else if (process.env.CUSTOMER_BANK_SEED_PASSWORD && process.env.CUSTOMER_BANK_SEED_PASSWORD.length >= 8) {
+      const cbHash = await bcrypt.hash(process.env.CUSTOMER_BANK_SEED_PASSWORD, 12);
+      await connection.execute(
+        `UPDATE admins SET password_hash = ?, role_id = ?, is_active = 1 WHERE username = ? OR email = ?`,
+        [cbHash, cbRoleId, cbUsername, cbEmail]
+      );
+      console.log(`[DB Setup] Updated CUSTOMER_DATA_BANK_USER password for '${cbUsername}'.`);
+    } else {
+      console.log(`[DB Setup] CUSTOMER_DATA_BANK_USER '${cbUsername}' already exists (preserved).`);
+    }
+
     await connection.execute(
       `INSERT INTO activity_logs (admin_id, admin_name, action, module, details)
-       SELECT id, name, 'SYSTEM_SEED', 'system', 'Database schema initialized and Super Admin configured'
+       SELECT id, name, 'SYSTEM_SEED', 'system', 'Database schema initialized and Super Admin + Customer Data Bank roles configured'
        FROM admins WHERE email = ? LIMIT 1`,
       [adminEmail]
     );
@@ -133,6 +177,8 @@ async function main() {
     console.log(`[DB Setup] Super Admin configured for: ${adminEmail}`);
   } finally {
     await connection.end();
+    const { db } = await import("../src/lib/db");
+    await db.end().catch(() => {});
   }
 }
 
