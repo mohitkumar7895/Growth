@@ -38,7 +38,8 @@ export async function GET(req: NextRequest) {
 
     const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
     const properties = await query(
-      `SELECT pr.*, p.project_name
+      `SELECT pr.*, p.project_name,
+              (SELECT COUNT(*) FROM customer_bank_deals d WHERE d.property_id = pr.id) AS deals_count
        FROM customer_bank_properties pr
        JOIN customer_bank_projects p ON p.id = pr.project_id
        ${where}
@@ -165,5 +166,55 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ success: true });
   } catch (err) {
     return apiError(err, "Failed to update property unit");
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const actor = await requireCustomerBankUser("customer_bank.edit");
+    await ensureCustomerBankSchema();
+    const { searchParams } = new URL(req.url);
+    const id = Number(searchParams.get("id"));
+    if (!Number.isInteger(id) || id <= 0) {
+      return NextResponse.json({ error: "Valid unit ID is required" }, { status: 400 });
+    }
+
+    const [unitRows, dealRows] = await Promise.all([
+      query<{ unit_number: string }>(
+        `SELECT unit_number FROM customer_bank_properties WHERE id = ? LIMIT 1`,
+        [id]
+      ),
+      query<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM customer_bank_deals WHERE property_id = ?`,
+        [id]
+      ),
+    ]);
+
+    if (!unitRows[0]) {
+      return NextResponse.json({ error: "Property unit not found" }, { status: 404 });
+    }
+    if (Number(dealRows[0]?.cnt || 0) > 0) {
+      return NextResponse.json(
+        { error: "Cannot delete unit: one or more deals are already saved on this unit number." },
+        { status: 409 }
+      );
+    }
+
+    await execute(`DELETE FROM customer_bank_properties WHERE id = ?`, [id]);
+
+    await logCustomerBankAudit({
+      actorId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.roleSlug,
+      action: "DELETE_UNIT",
+      entityType: "property",
+      entityId: id,
+      details: `Deleted unused unit '${unitRows[0].unit_number}'`,
+      ipAddress: getClientIp(req),
+    });
+
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    return apiError(err, "Failed to delete property unit");
   }
 }

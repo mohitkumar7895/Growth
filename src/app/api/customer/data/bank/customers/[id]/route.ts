@@ -29,7 +29,7 @@ export async function GET(
     const customer = await queryOne<Record<string, unknown>>(
       `SELECT id, customer_code, customer_name, father_husband_name,
               pan_masked, aadhaar_last4, aadhaar_masked, aadhaar_consent_note,
-              complete_address, phone_number, email_id, is_archived,
+              complete_address, phone_number, email_id, photo_url, is_archived,
               created_at, updated_at
        FROM customer_bank_customers
        WHERE id = ?
@@ -48,7 +48,7 @@ export async function GET(
               d.complete_property_details, d.property_type,
               d.property_size_display AS property_size, d.property_size_unit,
               d.deal_type, DATE_FORMAT(d.deal_date, '%Y-%m-%d') AS deal_date,
-              d.deal_status, d.remarks
+              d.deal_status, d.remarks, d.photo_urls
        FROM customer_bank_deal_customers dc
        JOIN customer_bank_deals d ON d.id = dc.deal_id
        WHERE dc.customer_id = ? AND dc.is_archived = 0
@@ -131,6 +131,7 @@ export async function PUT(
            pan_masked = ?, pan_encrypted = ?, pan_hash = ?,
            aadhaar_last4 = ?, aadhaar_masked = ?, aadhaar_encrypted = ?, aadhaar_hash = ?,
            aadhaar_consent_note = ?, complete_address = ?, phone_number = ?, email_id = ?,
+           photo_url = CASE WHEN ? = 1 THEN ? ELSE photo_url END,
            updated_by = ?
        WHERE id = ?`,
       [
@@ -147,6 +148,8 @@ export async function PUT(
         d.complete_address?.trim() || null,
         d.phone_number.trim(),
         d.email_id?.trim() || null,
+        d.photo_url !== undefined ? 1 : 0,
+        d.photo_url?.trim() || null,
         actor.id,
         customerId,
       ]

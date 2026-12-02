@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Save, Loader2, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Save, Loader2, ShieldAlert, Camera, Trash2, User } from "lucide-react";
 import { useCustomerDataBank } from "@/context/CustomerDataBankContext";
 
 export default function CustomerDataBankEditPage() {
@@ -13,6 +13,7 @@ export default function CustomerDataBankEditPage() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [customerCode, setCustomerCode] = useState("");
   const [form, setForm] = useState({
     customer_name: "",
@@ -22,6 +23,7 @@ export default function CustomerDataBankEditPage() {
     pan_number: "",
     aadhaar_number: "",
     complete_address: "",
+    photo_url: "",
   });
   const [dealLinks, setDealLinks] = useState<
     Array<{
@@ -49,6 +51,7 @@ export default function CustomerDataBankEditPage() {
           pan_number: c.pan_masked || "",
           aadhaar_number: c.aadhaar_masked || "",
           complete_address: c.complete_address || "",
+          photo_url: c.photo_url || "",
         });
         setDealLinks(
           (d.deals || []).map((dl: Record<string, unknown>) => ({
@@ -77,6 +80,27 @@ export default function CustomerDataBankEditPage() {
       notify("Loaded unmasked PAN/Aadhaar (audited)", "info");
     } else {
       notify(d.error || "Not authorized to view sensitive IDs", "error");
+    }
+  };
+
+  const handlePhotoUpload = async (file: File) => {
+    setUploadingPhoto(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("scope", "customer");
+      const res = await fetch("/api/customer/data/bank/upload", { method: "POST", body: fd });
+      const d = await res.json();
+      if (!res.ok) {
+        notify(d.error || "Photo upload failed", "error");
+        return;
+      }
+      setForm((prev) => ({ ...prev, photo_url: d.fileUrl }));
+      notify("Customer photo uploaded! Click Save Customer Changes to apply.");
+    } catch {
+      notify("Network error uploading photo", "error");
+    } finally {
+      setUploadingPhoto(false);
     }
   };
 
@@ -141,6 +165,53 @@ export default function CustomerDataBankEditPage() {
         <p className="mt-1 text-xs text-gray-500">
           Leave masked PAN/Aadhaar values untouched to keep existing encrypted values safely intact, or enter new values to re-encrypt.
         </p>
+
+        {/* Customer Photo Uploader */}
+        <div className="mt-5 flex flex-wrap items-center gap-4 rounded-xl border border-[#164B34]/15 bg-[#F6F7F2] p-4">
+          <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl border-2 border-[#C6A66C]/50 bg-white shadow-sm">
+            {form.photo_url ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={form.photo_url}
+                alt={form.customer_name || "Customer Photo"}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <User className="h-8 w-8 text-[#164B34]/40" />
+            )}
+          </div>
+          <div className="flex-1 space-y-2">
+            <p className="text-xs font-bold text-[#0C3323]">Customer Profile / KYC Photo</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#164B34] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0C3323]">
+                {uploadingPhoto ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Camera className="h-3.5 w-3.5 text-[#E0C796]" />
+                )}
+                {form.photo_url ? "Change Photo" : "Upload Photo"}
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handlePhotoUpload(f);
+                  }}
+                />
+              </label>
+              {form.photo_url && (
+                <button
+                  type="button"
+                  onClick={() => setForm((prev) => ({ ...prev, photo_url: "" }))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Remove Photo
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
 
         <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>

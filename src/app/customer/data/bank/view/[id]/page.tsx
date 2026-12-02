@@ -27,6 +27,7 @@ interface CustomerDetailPayload {
     complete_address: string | null;
     phone_number: string;
     email_id: string | null;
+    photo_url?: string | null;
     is_archived: number;
     created_at: string;
   };
@@ -44,6 +45,7 @@ interface CustomerDetailPayload {
     deal_type: string;
     deal_date: string | null;
     deal_status: string;
+    photo_urls?: string | null;
   }>;
   coParticipants: Array<{
     deal_id: number;
@@ -149,18 +151,30 @@ export default function CustomerDataBankViewPage() {
       {/* Customer Profile Card */}
       <div className="rounded-2xl border border-[#164B34]/15 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-4">
-          <div>
-            <span className="font-mono text-xs font-bold uppercase tracking-widest text-[#C6A66C]">
-              {customer.customer_code}
-            </span>
-            <h2 className="mt-1 font-editorial text-3xl font-semibold text-[#0C3323]">
-              {customer.customer_name}
-            </h2>
-            {customer.father_husband_name && (
-              <p className="text-xs text-gray-600">
-                Father / Husband Name: <strong>{customer.father_husband_name}</strong>
-              </p>
+          <div className="flex items-center gap-4">
+            {customer.photo_url && (
+              <a href={customer.photo_url} target="_blank" rel="noreferrer">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={customer.photo_url}
+                  alt={customer.customer_name}
+                  className="h-16 w-16 rounded-2xl border-2 border-[#C6A66C]/60 object-cover shadow-sm"
+                />
+              </a>
             )}
+            <div>
+              <span className="font-mono text-xs font-bold uppercase tracking-widest text-[#C6A66C]">
+                {customer.customer_code}
+              </span>
+              <h2 className="mt-1 font-editorial text-3xl font-semibold text-[#0C3323]">
+                {customer.customer_name}
+              </h2>
+              {customer.father_husband_name && (
+                <p className="text-xs text-gray-600">
+                  Father / Husband Name: <strong>{customer.father_husband_name}</strong>
+                </p>
+              )}
+            </div>
           </div>
           {customer.is_archived === 1 && (
             <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-bold text-red-700">
@@ -258,6 +272,29 @@ export default function CustomerDataBankViewPage() {
                   <strong>{d.deal_date || "—"}</strong>
                 </div>
               </div>
+              {(() => {
+                let photos: string[] = [];
+                try {
+                  photos = d.photo_urls ? JSON.parse(d.photo_urls) : [];
+                } catch {
+                  photos = [];
+                }
+                if (!Array.isArray(photos) || photos.length === 0) return null;
+                return (
+                  <div className="mt-3 flex flex-wrap gap-2 border-t pt-3">
+                    {photos.map((url, idx) => (
+                      <a key={idx} href={url} target="_blank" rel="noreferrer">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={url}
+                          alt={`Deal ${d.deal_code} photo ${idx + 1}`}
+                          className="h-14 w-14 rounded-lg border object-cover hover:opacity-90"
+                        />
+                      </a>
+                    ))}
+                  </div>
+                );
+              })()}
               <p className="mt-2 text-xs text-gray-600">{d.complete_property_details}</p>
 
               {peers.length > 1 && (

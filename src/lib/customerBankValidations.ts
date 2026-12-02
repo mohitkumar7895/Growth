@@ -70,6 +70,7 @@ export const cbCustomerParticipantSchema = z
       .optional()
       .or(z.literal(""))
       .nullable(),
+    photo_url: z.string().trim().max(500).optional().nullable(),
     customer_type: z.enum(["Buyer", "Seller"]).default("Buyer"),
   })
   .superRefine((val, ctx) => {
@@ -87,24 +88,33 @@ export const cbCustomerParticipantSchema = z
     }
   });
 
-export const cbCreateOrAttachDealSchema = z.object({
-  existing_deal_id: z.coerce.number().int().positive().optional().nullable(),
-  project_id: z.coerce.number().int().positive("Project is required").optional().nullable(),
-  property_id: z.coerce.number().int().positive("Unit / Property is required").optional().nullable(),
-  project_name: z.string().trim().max(180).optional().nullable(),
-  unit_number: z.string().trim().max(100).optional().nullable(),
-  complete_property_details: z.string().trim().max(2000).optional().nullable(),
-  property_type: z.string().trim().max(80).optional().nullable(),
-  property_size: z.union([z.string(), z.number()]).optional().nullable(),
-  property_size_unit: z.string().trim().max(40).default("Sq. Ft."),
-  deal_type: z.string().trim().min(2).max(60).default("Fresh"),
-  deal_date: z.string().trim().max(20).optional().nullable(),
-  deal_status: z.string().trim().min(2).max(60).default("In Progress"),
-  remarks: z.string().trim().max(2000).optional().nullable(),
-  customers: z
-    .array(cbCustomerParticipantSchema)
-    .min(1, "Add at least one Buyer or Seller"),
-});
+export const cbCreateOrAttachDealSchema = z
+  .object({
+    existing_deal_id: z.coerce.number().int().positive().optional().nullable(),
+    project_id: z.coerce.number().int().positive("Project is required").optional().nullable(),
+    property_id: z.coerce.number().int().positive("Unit / Property is required").optional().nullable(),
+    project_name: z.string().trim().max(180).optional().nullable(),
+    unit_number: z.string().trim().max(100).optional().nullable(),
+    complete_property_details: z.string().trim().max(2000).optional().nullable(),
+    property_type: z.string().trim().max(80).optional().nullable(),
+    property_size: z.union([z.string(), z.number()]).optional().nullable(),
+    property_size_unit: z.string().trim().max(40).default("Sq. Ft."),
+    deal_type: z.string().trim().min(2).max(60).default("Fresh"),
+    deal_date: z.string().trim().max(20).optional().nullable(),
+    deal_status: z.string().trim().min(2).max(60).default("In Progress"),
+    remarks: z.string().trim().max(2000).optional().nullable(),
+    photo_urls: z.array(z.string().trim().max(500)).max(20).optional().nullable(),
+    customers: z.array(cbCustomerParticipantSchema).default([]),
+  })
+  .superRefine((val, ctx) => {
+    if (val.existing_deal_id && (!val.customers || val.customers.length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Add at least one Buyer or Seller when attaching to an existing deal",
+        path: ["customers"],
+      });
+    }
+  });
 
 export const cbUpdateSharedDealSchema = z.object({
   id: z.coerce.number().int().positive(),
@@ -120,6 +130,7 @@ export const cbUpdateSharedDealSchema = z.object({
   deal_date: z.string().trim().max(20).optional().nullable(),
   deal_status: z.string().trim().min(2).max(60),
   remarks: z.string().trim().max(2000).optional().nullable(),
+  photo_urls: z.array(z.string().trim().max(500)).max(20).optional().nullable(),
   is_archived: z.coerce.number().int().min(0).max(1).optional(),
 });
 
@@ -144,6 +155,7 @@ export const cbUpdateCustomerSchema = z
       .optional()
       .or(z.literal(""))
       .nullable(),
+    photo_url: z.string().trim().max(500).optional().nullable(),
     deal_customer_updates: z
       .array(
         z.object({

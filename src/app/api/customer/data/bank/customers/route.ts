@@ -181,6 +181,7 @@ export async function GET(req: NextRequest) {
               c.complete_address,
               c.phone_number,
               c.email_id,
+              c.photo_url,
               dc.customer_type,
               d.deal_type,
               d.complete_property_details,

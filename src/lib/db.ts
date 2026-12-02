@@ -51,7 +51,10 @@ export async function execute(
   return result as mysql.ResultSetHeader;
 }
 
-let registrationSchemaPromise: Promise<void> | null = null;
+declare global {
+  // eslint-disable-next-line no-var
+  var registrationSchemaPromise: Promise<void> | undefined;
+}
 
 async function safeAlter(sql: string): Promise<void> {
   try {
@@ -83,9 +86,9 @@ async function getTableColumns(tableName: string): Promise<Set<string>> {
  * across MySQL 5.7, 8.0, 8.4, and MariaDB without ER_UNSUPPORTED_PS errors.
  */
 export async function ensureRegistrationSchema(): Promise<void> {
-  if (registrationSchemaPromise) return registrationSchemaPromise;
+  if (globalThis.registrationSchemaPromise) return globalThis.registrationSchemaPromise;
 
-  registrationSchemaPromise = (async () => {
+  const promise = (async () => {
     try {
       await db.query(`
         CREATE TABLE IF NOT EXISTS \`otp_verifications\` (
@@ -185,13 +188,14 @@ export async function ensureRegistrationSchema(): Promise<void> {
         }
       }
     } catch (err) {
-      registrationSchemaPromise = null;
+      globalThis.registrationSchemaPromise = undefined;
       console.error("[DB] ensureRegistrationSchema failed:", err);
       throw err;
     }
   })();
 
-  return registrationSchemaPromise;
+  globalThis.registrationSchemaPromise = promise;
+  return promise;
 }
 
 let liveContentSyncPromise: Promise<void> | null = null;

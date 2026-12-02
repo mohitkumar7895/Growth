@@ -162,3 +162,63 @@ export async function PUT(req: NextRequest) {
     return apiError(err, "Failed to update project");
   }
 }
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const actor = await requireCustomerBankUser("customer_bank.edit");
+    await ensureCustomerBankSchema();
+    const { searchParams } = new URL(req.url);
+    const id = Number(searchParams.get("id"));
+    if (!Number.isInteger(id) || id <= 0) {
+      return NextResponse.json({ error: "Valid project ID is required" }, { status: 400 });
+    }
+
+    const [projRows, unitRows, dealRows] = await Promise.all([
+      query<{ project_name: string }>(
+        `SELECT project_name FROM customer_bank_projects WHERE id = ? LIMIT 1`,
+        [id]
+      ),
+      query<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM customer_bank_properties WHERE project_id = ?`,
+        [id]
+      ),
+      query<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM customer_bank_deals WHERE project_id = ?`,
+        [id]
+      ),
+    ]);
+
+    if (!projRows[0]) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+    if (Number(dealRows[0]?.cnt || 0) > 0) {
+      return NextResponse.json(
+        { error: "Cannot delete this project because deals are already saved under it." },
+        { status: 409 }
+      );
+    }
+    if (Number(unitRows[0]?.cnt || 0) > 0) {
+      return NextResponse.json(
+        { error: "Delete all saved units under this project first before deleting the project." },
+        { status: 409 }
+      );
+    }
+
+    await execute(`DELETE FROM customer_bank_projects WHERE id = ?`, [id]);
+
+    await logCustomerBankAudit({
+      actorId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.roleSlug,
+      action: "DELETE_PROJECT",
+      entityType: "project",
+      entityId: id,
+      details: `Deleted unused project '${projRows[0].project_name}'`,
+      ipAddress: getClientIp(req),
+    });
+
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    return apiError(err, "Failed to delete project");
+  }
+}

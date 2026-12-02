@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Plus, Save, Edit3, Building2, Home, Search } from "lucide-react";
+import { Plus, Save, Edit3, Trash2, Building2, Home, Search } from "lucide-react";
 import { useCustomerDataBank } from "@/context/CustomerDataBankContext";
 import type { CustomerBankProject, CustomerBankProperty } from "@/types/customerBank";
 
@@ -109,6 +109,41 @@ export default function CustomerDataBankProjectsPage() {
       complete_property_details: "",
       is_active: 1,
     }));
+    await loadData();
+  };
+
+  const handleDeleteProject = async (p: CustomerBankProject) => {
+    if ((p.deals_count || 0) > 0 || (p.units_count || 0) > 0) {
+      notify("Cannot delete project while units or deals exist under it.", "error");
+      return;
+    }
+    const res = await fetch(`/api/customer/data/bank/projects?id=${p.id}`, {
+      method: "DELETE",
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error || "Failed to delete project", "error");
+      return;
+    }
+    notify(`Deleted project '${p.project_name}'`);
+    await refreshReferenceData();
+    await loadData();
+  };
+
+  const handleDeleteUnit = async (u: CustomerBankProperty) => {
+    if ((u.deals_count || 0) > 0) {
+      notify("Cannot delete unit: a deal is already saved on this unit number.", "error");
+      return;
+    }
+    const res = await fetch(`/api/customer/data/bank/properties?id=${u.id}`, {
+      method: "DELETE",
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      notify(d.error || "Failed to delete unit", "error");
+      return;
+    }
+    notify(`Deleted unit '${u.unit_number}'`);
     await loadData();
   };
 
@@ -418,24 +453,43 @@ export default function CustomerDataBankProjectsPage() {
                     </p>
                   </div>
                   {can("customer_bank.edit") && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setProjForm({
-                          id: p.id,
-                          project_name: p.project_name,
-                          developer_name: p.developer_name || "",
-                          location: p.location || "",
-                          sector: p.sector || "",
-                          full_address: p.full_address || "",
-                          is_active: p.is_active,
-                        });
-                      }}
-                      className="rounded p-1.5 text-[#164B34] hover:bg-white"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setProjForm({
+                            id: p.id,
+                            project_name: p.project_name,
+                            developer_name: p.developer_name || "",
+                            location: p.location || "",
+                            sector: p.sector || "",
+                            full_address: p.full_address || "",
+                            is_active: p.is_active,
+                          });
+                        }}
+                        title="Edit Project"
+                        className="rounded p-1.5 text-[#164B34] hover:bg-white"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={(p.deals_count || 0) > 0 || (p.units_count || 0) > 0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteProject(p);
+                        }}
+                        title={
+                          (p.deals_count || 0) > 0 || (p.units_count || 0) > 0
+                            ? "Cannot delete: units/deals exist under this project"
+                            : "Delete unused project"
+                        }
+                        className="rounded p-1.5 text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-30"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   )}
                 </div>
               ))
@@ -466,7 +520,7 @@ export default function CustomerDataBankProjectsPage() {
                   <th className="px-4 py-2.5">Unit</th>
                   <th className="px-4 py-2.5">Type / Size</th>
                   <th className="px-4 py-2.5">Complete Property Details</th>
-                  <th className="px-4 py-2.5 text-right">Edit</th>
+                  <th className="px-4 py-2.5 text-right">Edit / Delete</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -496,25 +550,41 @@ export default function CustomerDataBankProjectsPage() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         {can("customer_bank.edit") && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setUnitForm({
-                                id: u.id,
-                                project_id: u.project_id,
-                                unit_number: u.unit_number,
-                                tower_floor: u.tower_floor || "",
-                                property_type: u.property_type,
-                                size_value: u.size_value || "",
-                                size_unit: u.size_unit || "Sq. Ft.",
-                                complete_property_details: u.complete_property_details,
-                                is_active: u.is_active,
-                              })
-                            }
-                            className="rounded p-1.5 text-[#164B34] hover:bg-gray-100"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setUnitForm({
+                                  id: u.id,
+                                  project_id: u.project_id,
+                                  unit_number: u.unit_number,
+                                  tower_floor: u.tower_floor || "",
+                                  property_type: u.property_type,
+                                  size_value: u.size_value || "",
+                                  size_unit: u.size_unit || "Sq. Ft.",
+                                  complete_property_details: u.complete_property_details,
+                                  is_active: u.is_active,
+                                })
+                              }
+                              title="Edit Unit"
+                              className="rounded p-1.5 text-[#164B34] hover:bg-gray-100"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={(u.deals_count || 0) > 0}
+                              onClick={() => void handleDeleteUnit(u)}
+                              title={
+                                (u.deals_count || 0) > 0
+                                  ? "Cannot delete: deal saved on this unit"
+                                  : "Delete unused unit"
+                              }
+                              className="rounded p-1.5 text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-30"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -21,26 +21,33 @@ import {
   Loader2,
 } from "lucide-react";
 import type { AdminSessionUser } from "@/lib/auth";
+import type { CustomerBankDropdownOption, CustomerBankProject } from "@/types/customerBank";
 import {
   CustomerDataBankProvider,
   useCustomerDataBank,
 } from "@/context/CustomerDataBankContext";
+import {
+  installAdminFetchCache,
+  invalidateAdminApiCache,
+  prefetchAdminApi,
+} from "@/lib/adminCache";
 import TopProgressBar from "@/components/common/TopProgressBar";
 
 interface NavLink {
   label: string;
   href: string;
+  apiUrls: string[];
   icon: React.ComponentType<{ className?: string }>;
   permission?: string;
 }
 
 const NAV_LINKS: NavLink[] = [
-  { label: "Dashboard", href: "/customer/data/bank", icon: LayoutDashboard, permission: "customer_bank.view" },
-  { label: "Add Deal & Customer", href: "/customer/data/bank/add", icon: FilePlus2, permission: "customer_bank.create" },
-  { label: "Deals Registry", href: "/customer/data/bank/deals", icon: BriefcaseBusiness, permission: "customer_bank.view" },
-  { label: "Customers & Filter", href: "/customer/data/bank/customers", icon: Users, permission: "customer_bank.view" },
-  { label: "Projects & Units", href: "/customer/data/bank/projects", icon: Building2, permission: "customer_bank.view" },
-  { label: "Dropdowns & Settings", href: "/customer/data/bank/settings", icon: SlidersHorizontal, permission: "customer_bank.dropdowns.manage" },
+  { label: "Dashboard", href: "/customer/data/bank", apiUrls: ["/api/customer/data/bank/dashboard", "/api/customer/data/bank/submissions"], icon: LayoutDashboard, permission: "customer_bank.view" },
+  { label: "Add Deal & Customer", href: "/customer/data/bank/add", apiUrls: ["/api/customer/data/bank/dropdowns", "/api/customer/data/bank/projects?activeOnly=1"], icon: FilePlus2, permission: "customer_bank.create" },
+  { label: "Deals Registry", href: "/customer/data/bank/deals", apiUrls: ["/api/customer/data/bank/deals", "/api/customer/data/bank/links"], icon: BriefcaseBusiness, permission: "customer_bank.view" },
+  { label: "Customers & Filter", href: "/customer/data/bank/customers", apiUrls: ["/api/customer/data/bank/customers?page=1&pageSize=25&sortBy=deal_code&sortDir=desc"], icon: Users, permission: "customer_bank.view" },
+  { label: "Projects & Units", href: "/customer/data/bank/projects", apiUrls: ["/api/customer/data/bank/projects"], icon: Building2, permission: "customer_bank.view" },
+  { label: "Dropdowns & Settings", href: "/customer/data/bank/settings", apiUrls: ["/api/customer/data/bank/dropdowns"], icon: SlidersHorizontal, permission: "customer_bank.dropdowns.manage" },
 ];
 
 function ForcePasswordChangeScreen({ user }: { user: AdminSessionUser }) {
@@ -179,25 +186,108 @@ function InnerShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, can, toasts, dismissToast } = useCustomerDataBank();
+  const { user, can, notify, toasts, dismissToast } = useCustomerDataBank();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [changePassOpen, setChangePassOpen] = useState(false);
+  const [passForm, setPassForm] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
+  const [savingPass, setSavingPass] = useState(false);
+  const [passErr, setPassErr] = useState<string | null>(null);
+
+  // Install global SWR cache synchronously before child effects run so every tab & click is ~0ms
+  if (typeof window !== "undefined") {
+    installAdminFetchCache();
+  }
+
+  const visibleLinks = NAV_LINKS.filter((l) => !l.permission || can(l.permission));
+
+  useEffect(() => {
+    if (user.mustChangePassword) return;
+    installAdminFetchCache();
+
+    const routeTimer = setTimeout(() => {
+      for (const item of visibleLinks) {
+        router.prefetch(item.href);
+      }
+    }, 60);
+
+    const apiTimer = setTimeout(() => {
+      prefetchAdminApi("/api/customer/data/bank/properties?activeOnly=1");
+      for (const item of visibleLinks) {
+        for (const url of item.apiUrls) {
+          prefetchAdminApi(url);
+        }
+      }
+    }, 80);
+
+    return () => {
+      clearTimeout(routeTimer);
+      clearTimeout(apiTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user.mustChangePassword]);
 
   if (user.mustChangePassword) {
     return <ForcePasswordChangeScreen user={user} />;
   }
 
-  const visibleLinks = NAV_LINKS.filter((l) => !l.permission || can(l.permission));
+  const handlePrefetch = (item: NavLink) => {
+    router.prefetch(item.href);
+    for (const url of item.apiUrls) {
+      prefetchAdminApi(url);
+    }
+  };
 
   const handleLogout = async () => {
+    invalidateAdminApiCache();
     await fetch("/api/customer/data/bank/auth/logout", { method: "POST" });
     router.push("/customer/data/bank/login");
     router.refresh();
   };
 
+  const handleOpenChangePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPassErr(null);
+    if (passForm.newPassword.length < 8) {
+      setPassErr("New password must be at least 8 characters long.");
+      return;
+    }
+    if (passForm.newPassword !== passForm.confirmPassword) {
+      setPassErr("New password and confirmation do not match.");
+      return;
+    }
+    setSavingPass(true);
+    try {
+      const res = await fetch("/api/customer/data/bank/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: passForm.currentPassword,
+          newPassword: passForm.newPassword,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setPassErr(d.error || "Failed to update password");
+        return;
+      }
+      setChangePassOpen(false);
+      setPassForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
+      notify("Password updated successfully!");
+    } catch {
+      setPassErr("Network error while changing password");
+    } finally {
+      setSavingPass(false);
+    }
+  };
+
   const sidebarContent = (
     <div className="flex h-full flex-col bg-[#0C3323] text-white">
       <div className="flex items-center justify-between border-b border-white/10 px-4 py-3.5">
-        <Link href="/customer/data/bank" className="flex items-center gap-2.5">
+        <Link href="/customer/data/bank" prefetch={true} className="flex items-center gap-2.5">
           <div className="rounded-lg bg-white/95 px-2.5 py-1 shadow-sm ring-1 ring-[#C6A66C]/45">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={logoUrl} alt={brandName} className="h-8 w-auto object-contain" />
@@ -233,8 +323,10 @@ function InnerShell({
               key={item.href}
               href={item.href}
               prefetch={true}
+              onMouseEnter={() => handlePrefetch(item)}
+              onFocus={() => handlePrefetch(item)}
               onClick={() => setSidebarOpen(false)}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-xs font-medium transition ${
+              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-xs font-medium transition-colors duration-100 ${
                 active
                   ? "bg-[#164B34] text-[#E0C796] shadow-sm ring-1 ring-[#C6A66C]/40"
                   : "text-white/80 hover:bg-white/5 hover:text-white"
@@ -255,13 +347,26 @@ function InnerShell({
           </div>
           <p className="mt-0.5 truncate text-[10px] text-[#E0C796]">{user.roleName}</p>
         </div>
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-xs font-medium text-white/85 transition hover:border-red-400/50 hover:bg-red-500/15 hover:text-red-200"
-        >
-          <LogOut className="h-3.5 w-3.5" /> Sign Out
-        </button>
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => {
+              setPassErr(null);
+              setChangePassOpen(true);
+              setSidebarOpen(false);
+            }}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#C6A66C]/35 bg-white/5 px-3 py-2 text-xs font-medium text-[#E0C796] transition hover:bg-white/10"
+          >
+            <KeyRound className="h-3.5 w-3.5" /> Change Password
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-xs font-medium text-white/85 transition hover:border-red-400/50 hover:bg-red-500/15 hover:text-red-200"
+          >
+            <LogOut className="h-3.5 w-3.5" /> Sign Out
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -318,7 +423,13 @@ function InnerShell({
             {can("customer_bank.create") && (
               <Link
                 href="/customer/data/bank/add"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#164B34] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[#0C3323]"
+                prefetch={true}
+                onMouseEnter={() => {
+                  router.prefetch("/customer/data/bank/add");
+                  prefetchAdminApi("/api/customer/data/bank/dropdowns");
+                  prefetchAdminApi("/api/customer/data/bank/projects?activeOnly=1");
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#164B34] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors duration-100 hover:bg-[#0C3323]"
               >
                 <FilePlus2 className="h-3.5 w-3.5 text-[#E0C796]" />
                 <span className="hidden sm:inline">New Deal</span>
@@ -369,6 +480,96 @@ function InnerShell({
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
       </div>
+
+      {/* Change Password Modal */}
+      {changePassOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleOpenChangePasswordSubmit}
+            className="w-full max-w-md rounded-2xl border border-[#C6A66C]/40 bg-white p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b pb-3">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-[#C6A66C]" />
+                <h3 className="font-editorial text-2xl font-semibold text-[#0C3323]">
+                  Change Account Password
+                </h3>
+              </div>
+              <button type="button" onClick={() => setChangePassOpen(false)}>
+                <X className="h-4 w-4 text-gray-500" />
+              </button>
+            </div>
+            <div className="mt-4 space-y-3">
+              {passErr && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {passErr}
+                </div>
+              )}
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#164B34]">
+                  Current Password *
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={passForm.currentPassword}
+                  onChange={(e) =>
+                    setPassForm((f) => ({ ...f, currentPassword: e.target.value }))
+                  }
+                  className="w-full rounded-lg border px-3 py-2 text-sm outline-none focus:border-[#164B34]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#164B34]">
+                  New Password (min 8 characters) *
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={passForm.newPassword}
+                  onChange={(e) =>
+                    setPassForm((f) => ({ ...f, newPassword: e.target.value }))
+                  }
+                  className="w-full rounded-lg border px-3 py-2 text-sm outline-none focus:border-[#164B34]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#164B34]">
+                  Confirm New Password *
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={passForm.confirmPassword}
+                  onChange={(e) =>
+                    setPassForm((f) => ({ ...f, confirmPassword: e.target.value }))
+                  }
+                  className="w-full rounded-lg border px-3 py-2 text-sm outline-none focus:border-[#164B34]"
+                />
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2 border-t pt-4">
+              <button
+                type="button"
+                onClick={() => setChangePassOpen(false)}
+                className="rounded-lg border px-4 py-2 text-xs font-semibold text-gray-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingPass}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#164B34] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0C3323] disabled:opacity-50"
+              >
+                {savingPass && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Update Password
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
@@ -377,11 +578,15 @@ export default function CustomerBankShell({
   user,
   brandName = "Growth Realtech",
   logoUrl = "/images/growth-realtech-logo.png",
+  initialDropdowns,
+  initialProjects,
   children,
 }: {
   user: AdminSessionUser | null;
   brandName?: string;
   logoUrl?: string;
+  initialDropdowns?: Record<string, CustomerBankDropdownOption[]>;
+  initialProjects?: CustomerBankProject[];
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -416,7 +621,11 @@ export default function CustomerBankShell({
   }
 
   return (
-    <CustomerDataBankProvider user={user}>
+    <CustomerDataBankProvider
+      user={user}
+      initialDropdowns={initialDropdowns}
+      initialProjects={initialProjects}
+    >
       <InnerShell logoUrl={logoUrl} brandName={brandName}>
         {children}
       </InnerShell>

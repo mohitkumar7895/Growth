@@ -3,8 +3,10 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getCurrentCustomerBankUser, hasPermission } from "@/lib/auth";
+import { getServerCustomerBankBootstrap } from "@/lib/customerBankDb";
 import { getWebsiteSettings } from "@/services/siteData";
 import CustomerBankShell from "@/components/customerBank/CustomerBankShell";
+import type { CustomerBankDropdownOption, CustomerBankProject } from "@/types/customerBank";
 
 export const dynamic = "force-dynamic";
 
@@ -51,11 +53,26 @@ export default async function CustomerDataBankLayout({
     );
   }
 
+  let initialDropdowns: Record<string, CustomerBankDropdownOption[]> | undefined;
+  let initialProjects: CustomerBankProject[] | undefined;
+
+  if (admin && !isLogin && !isPublicForm && !admin.mustChangePassword) {
+    try {
+      const boot = await getServerCustomerBankBootstrap();
+      initialDropdowns = boot.dropdowns as unknown as Record<string, CustomerBankDropdownOption[]>;
+      initialProjects = boot.projects as unknown as CustomerBankProject[];
+    } catch {
+      // Fallback to client refresh cleanly
+    }
+  }
+
   return (
     <CustomerBankShell
       user={admin}
       brandName={settings.site_name || "Growth Realtech"}
       logoUrl={settings.logo_url || "/images/growth-realtech-logo.png"}
+      initialDropdowns={initialDropdowns}
+      initialProjects={initialProjects}
     >
       {children}
     </CustomerBankShell>

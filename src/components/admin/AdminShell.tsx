@@ -82,6 +82,10 @@ export default function AdminShell({
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  if (typeof window !== "undefined" && pathname !== "/admin/login") {
+    installAdminFetchCache();
+  }
+
   const canSee = (perm?: string) => {
     if (!perm) return true;
     if (admin.roleSlug === "super_admin") return true;
@@ -94,7 +98,7 @@ export default function AdminShell({
   // Install ultra-fast in-memory SWR cache for /api/admin/* + prefetch ALL visible Admin routes immediately
   useEffect(() => {
     if (pathname === "/admin/login") return;
-    const uninstall = installAdminFetchCache();
+    installAdminFetchCache();
 
     // Immediately prefetch all visible sidebar Next.js route chunks so any click switches in 0ms
     const routeTimer = setTimeout(() => {
@@ -126,7 +130,6 @@ export default function AdminShell({
     return () => {
       clearTimeout(routeTimer);
       clearTimeout(apiTimer);
-      uninstall();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

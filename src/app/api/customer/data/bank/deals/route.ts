@@ -41,7 +41,7 @@ export async function GET(req: NextRequest) {
         `SELECT dc.id AS deal_customer_id, dc.customer_type, dc.sort_order, dc.is_archived AS link_archived,
                 c.id AS customer_id, c.customer_code, c.customer_name, c.father_husband_name,
                 c.pan_masked, c.aadhaar_masked, c.aadhaar_last4, c.complete_address,
-                c.phone_number, c.email_id, c.is_archived
+                c.phone_number, c.email_id, c.photo_url, c.is_archived
          FROM customer_bank_deal_customers dc
          JOIN customer_bank_customers c ON c.id = dc.customer_id
          WHERE dc.deal_id = ? AND dc.is_archived = 0
@@ -229,13 +229,17 @@ export async function POST(req: NextRequest) {
 
         dealCode = await allocateSequenceCode(conn, "DEAL");
         const cleanDate = d.deal_date && /^\d{4}-\d{2}-\d{2}$/.test(d.deal_date) ? d.deal_date : null;
+        const cleanPhotoUrls =
+          Array.isArray(d.photo_urls) && d.photo_urls.length > 0
+            ? JSON.stringify(d.photo_urls.filter(Boolean))
+            : null;
 
         const [insDeal] = await conn.execute(
           `INSERT INTO customer_bank_deals
            (deal_code, property_id, project_id, project_name_snapshot, unit_number_snapshot,
             complete_property_details, property_type, property_size_display, property_size_numeric,
-            property_size_unit, deal_type, deal_date, deal_status, remarks, created_by, updated_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            property_size_unit, deal_type, deal_date, deal_status, remarks, photo_urls, created_by, updated_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             dealCode,
             propertyId,
@@ -251,6 +255,7 @@ export async function POST(req: NextRequest) {
             cleanDate,
             d.deal_status || "In Progress",
             d.remarks || null,
+            cleanPhotoUrls,
             actor.id,
             actor.id,
           ]
@@ -286,8 +291,8 @@ export async function POST(req: NextRequest) {
             `INSERT INTO customer_bank_customers
              (customer_code, customer_name, father_husband_name, pan_masked, pan_encrypted, pan_hash,
               aadhaar_last4, aadhaar_masked, aadhaar_encrypted, aadhaar_hash, aadhaar_consent_note,
-              complete_address, phone_number, email_id, created_by, updated_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              complete_address, phone_number, email_id, photo_url, created_by, updated_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               customerCode,
               cust.customer_name.trim(),
@@ -303,6 +308,7 @@ export async function POST(req: NextRequest) {
               cust.complete_address?.trim() || null,
               cust.phone_number.trim(),
               cust.email_id?.trim() || null,
+              cust.photo_url?.trim() || null,
               actor.id,
               actor.id,
             ]
@@ -401,6 +407,29 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ success: true });
     }
 
+    // 2b. Quick-update property/deal photos from Deals Registry
+    if (body.updateDealPhotos && body.id) {
+      const id = Number(body.id);
+      const urls = Array.isArray(body.photo_urls)
+        ? body.photo_urls.map((u: unknown) => String(u || "").trim()).filter(Boolean)
+        : [];
+      await execute(
+        `UPDATE customer_bank_deals SET photo_urls = ?, updated_by = ? WHERE id = ?`,
+        [urls.length > 0 ? JSON.stringify(urls) : null, actor.id, id]
+      );
+      await logCustomerBankAudit({
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.roleSlug,
+        action: "UPDATE_DEAL_PHOTOS",
+        entityType: "deal",
+        entityId: id,
+        details: `Updated ${urls.length} photo(s) on deal #${id}`,
+        ipAddress: ip,
+      });
+      return NextResponse.json({ success: true, photo_urls: urls });
+    }
+
     // 3. Explicit edit action for shared deal information (reflects consistently across all associated customers)
     const parsed = cbUpdateSharedDealSchema.safeParse(body);
     if (!parsed.success) {
@@ -446,12 +475,21 @@ export async function PUT(req: NextRequest) {
         }
       }
 
+      const cleanPhotoUrls =
+        d.photo_urls !== undefined
+          ? Array.isArray(d.photo_urls) && d.photo_urls.length > 0
+            ? JSON.stringify(d.photo_urls.filter(Boolean))
+            : null
+          : undefined;
+
       await conn.execute(
         `UPDATE customer_bank_deals
          SET project_id = ?, property_id = ?, project_name_snapshot = ?, unit_number_snapshot = ?,
              complete_property_details = ?, property_type = ?, property_size_display = ?,
              property_size_numeric = ?, property_size_unit = ?, deal_type = ?, deal_date = ?,
-             deal_status = ?, remarks = ?, updated_by = ?
+             deal_status = ?, remarks = ?,
+             photo_urls = CASE WHEN ? = 1 THEN ? ELSE photo_urls END,
+             updated_by = ?
          WHERE id = ?`,
         [
           projectId,
@@ -467,6 +505,8 @@ export async function PUT(req: NextRequest) {
           cleanDate,
           d.deal_status,
           d.remarks ?? null,
+          cleanPhotoUrls !== undefined ? 1 : 0,
+          cleanPhotoUrls ?? null,
           actor.id,
           d.id,
         ]

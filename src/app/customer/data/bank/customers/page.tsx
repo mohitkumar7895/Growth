@@ -548,13 +548,23 @@ function CustomersMasterContent() {
         );
       case "customer_name":
         return (
-          <div>
-            <p className="font-semibold text-slate-900">{row.customer_name}</p>
-            {row.is_archived === 1 && (
-              <span className="inline-block rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-600">
-                Archived
-              </span>
+          <div className="flex items-center gap-2">
+            {row.photo_url && (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={row.photo_url}
+                alt={row.customer_name}
+                className="h-7 w-7 shrink-0 rounded-full border border-[#C6A66C]/60 object-cover"
+              />
             )}
+            <div>
+              <p className="font-semibold text-slate-900">{row.customer_name}</p>
+              {row.is_archived === 1 && (
+                <span className="inline-block rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-600">
+                  Archived
+                </span>
+              )}
+            </div>
           </div>
         );
       case "father_husband_name":
@@ -751,14 +761,27 @@ function CustomersMasterContent() {
           )}
 
           {can("customer_bank.excel.export") && (
-            <button
-              type="button"
-              onClick={() => handleExportExcel(false, false)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#164B34]/20 bg-white px-3 py-2 text-xs font-semibold text-[#164B34] hover:bg-emerald-50"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export Filtered
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => handleExportExcel(false, false)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#164B34]/20 bg-white px-3 py-2 text-xs font-semibold text-[#164B34] hover:bg-emerald-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download Filtered (.xlsx)
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  window.open("/api/customer/data/bank/excel/export?template=1", "_blank")
+                }
+                title="Download blank 18-column Excel template to add new customers offline and import"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#164B34]/20 bg-[#F6F7F2] px-3 py-2 text-xs font-semibold text-[#0C3323] hover:bg-white"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-[#C6A66C]" />
+                Add Template (.xlsx)
+              </button>
+            </>
           )}
 
           {can("customer_bank.excel.export_sensitive") && (
@@ -1129,7 +1152,7 @@ function CustomersMasterContent() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {loading ? (
+              {loading && rows.length === 0 ? (
                 <tr>
                   <td
                     colSpan={visibleColumns.length + 2}

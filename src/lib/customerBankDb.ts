@@ -10,7 +10,10 @@ import {
   normalizePan,
 } from "./crypto";
 
-let cbSchemaPromise: Promise<void> | null = null;
+declare global {
+  // eslint-disable-next-line no-var
+  var cbSchemaPromise: Promise<void> | undefined;
+}
 
 async function safeAlterCb(sql: string): Promise<void> {
   try {
@@ -45,10 +48,22 @@ async function getCols(tableName: string): Promise<Set<string>> {
  * Never deletes or overwrites existing website records.
  */
 export async function ensureCustomerBankSchema(): Promise<void> {
-  if (cbSchemaPromise) return cbSchemaPromise;
+  if (globalThis.cbSchemaPromise) return globalThis.cbSchemaPromise;
 
-  cbSchemaPromise = (async () => {
+  const promise = (async () => {
     try {
+      // Fast-path check for serverless/cold starts: skip 15+ DDL queries when schema v2 is already verified
+      try {
+        const [flagRows] = await db.query(
+          `SELECT setting_value FROM \`website_settings\` WHERE \`setting_key\` = 'cb_schema_version' LIMIT 1`
+        );
+        if ((flagRows as Array<{ setting_value: string }>)[0]?.setting_value === "2") {
+          return;
+        }
+      } catch {
+        // Proceed with full schema setup
+      }
+
       // 1. Upgrade admins table safely for username, force-password-change, and session revocation
       const adminCols = await getCols("admins");
       if (!adminCols.has("username")) {
@@ -226,6 +241,7 @@ export async function ensureCustomerBankSchema(): Promise<void> {
           \`deal_date\` DATE DEFAULT NULL,
           \`deal_status\` VARCHAR(60) NOT NULL DEFAULT 'In Progress',
           \`remarks\` TEXT DEFAULT NULL,
+          \`photo_urls\` LONGTEXT DEFAULT NULL,
           \`is_archived\` TINYINT(1) NOT NULL DEFAULT 0,
           \`created_by\` INT UNSIGNED DEFAULT NULL,
           \`updated_by\` INT UNSIGNED DEFAULT NULL,
@@ -259,6 +275,7 @@ export async function ensureCustomerBankSchema(): Promise<void> {
           \`complete_address\` TEXT DEFAULT NULL,
           \`phone_number\` VARCHAR(40) NOT NULL,
           \`email_id\` VARCHAR(180) DEFAULT NULL,
+          \`photo_url\` VARCHAR(500) DEFAULT NULL,
           \`is_archived\` TINYINT(1) NOT NULL DEFAULT 0,
           \`created_by\` INT UNSIGNED DEFAULT NULL,
           \`updated_by\` INT UNSIGNED DEFAULT NULL,
@@ -431,14 +448,31 @@ export async function ensureCustomerBankSchema(): Promise<void> {
         ('cb_aadhaar_collection_mode', 'customer_bank', 'last4_only', 'string'),
         ('cb_data_retention_days', 'customer_bank', '1825', 'string')
       `);
+
+      // Safe additive columns for deal photos & customer photos on existing live databases
+      const dealCols = await getCols("customer_bank_deals");
+      if (!dealCols.has("photo_urls")) {
+        await safeAlterCb("ALTER TABLE `customer_bank_deals` ADD COLUMN `photo_urls` LONGTEXT DEFAULT NULL");
+      }
+      const custBankCols = await getCols("customer_bank_customers");
+      if (!custBankCols.has("photo_url")) {
+        await safeAlterCb("ALTER TABLE `customer_bank_customers` ADD COLUMN `photo_url` VARCHAR(500) DEFAULT NULL");
+      }
+
+      await db.query(
+        `INSERT INTO \`website_settings\` (\`setting_key\`, \`setting_group\`, \`setting_value\`, \`value_type\`)
+         VALUES ('cb_schema_version', 'customer_bank', '2', 'string')
+         ON DUPLICATE KEY UPDATE \`setting_value\` = '2'`
+      );
     } catch (err) {
-      cbSchemaPromise = null;
+      globalThis.cbSchemaPromise = undefined;
       console.error("[CustomerBankDB] Schema initialization failed:", err);
       throw err;
     }
   })();
 
-  return cbSchemaPromise;
+  globalThis.cbSchemaPromise = promise;
+  return promise;
 }
 
 export function normalizeProjectName(name: string): string {
@@ -657,6 +691,25 @@ export async function getCustomerBankDropdowns(activeOnly = true) {
     grouped[r.category].push(r);
   }
   return { options: rows, grouped };
+}
+
+export async function getServerCustomerBankBootstrap() {
+  await ensureCustomerBankSchema();
+  const [dd, projects] = await Promise.all([
+    getCustomerBankDropdowns(true),
+    query<Record<string, unknown>>(
+      `SELECT p.*,
+              (SELECT COUNT(*) FROM customer_bank_properties pr WHERE pr.project_id = p.id) AS units_count,
+              (SELECT COUNT(*) FROM customer_bank_deals d WHERE d.project_id = p.id AND d.is_archived = 0) AS deals_count
+       FROM customer_bank_projects p
+       WHERE p.is_active = 1
+       ORDER BY p.project_name ASC`
+    ),
+  ]);
+  return {
+    dropdowns: dd.grouped,
+    projects,
+  };
 }
 
 export function withTransaction<T>(fn: (conn: mysql.PoolConnection) => Promise<T>): Promise<T> {

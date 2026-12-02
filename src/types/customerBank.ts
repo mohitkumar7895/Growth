@@ -37,6 +37,7 @@ export interface CustomerBankProperty {
   size_unit: string;
   complete_property_details: string;
   is_active: number;
+  deals_count?: number;
   created_at?: string;
 }
 
@@ -56,6 +57,7 @@ export interface CustomerBankDeal {
   deal_date: string | null;
   deal_status: string;
   remarks: string | null;
+  photo_urls?: string[] | string | null;
   is_archived: number;
   buyers_count?: number;
   sellers_count?: number;
@@ -76,6 +78,7 @@ export interface CustomerBankCustomer {
   complete_address: string | null;
   phone_number: string;
   email_id: string | null;
+  photo_url?: string | null;
   is_archived: number;
   created_at?: string;
   updated_at?: string;
@@ -96,6 +99,7 @@ export interface CustomerBankMasterRow {
   complete_address: string | null;
   phone_number: string;
   email_id: string | null;
+  photo_url?: string | null;
   customer_type: CustomerBankType;
   deal_type: string;
   complete_property_details: string;

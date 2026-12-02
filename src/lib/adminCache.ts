@@ -15,13 +15,31 @@ interface CacheEntry {
   ts: number;
 }
 
-const CACHE_TTL_MS = 45_000;
-const STALE_REVALIDATE_MS = 6_000;
+const CACHE_TTL_MS = 90_000;
+const STALE_REVALIDATE_MS = 10_000;
 
 const cache = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<CacheEntry>>();
 let originalFetch: typeof window.fetch | null = null;
 let installed = false;
+
+function isCacheableApiPath(pathname: string): boolean {
+  if (pathname.startsWith("/api/admin/")) {
+    return !pathname.startsWith("/api/admin/export");
+  }
+  if (pathname.startsWith("/api/customer/data/bank/")) {
+    if (
+      pathname.startsWith("/api/customer/data/bank/excel/") ||
+      pathname.startsWith("/api/customer/data/bank/auth/") ||
+      pathname.startsWith("/api/customer/data/bank/form/") ||
+      pathname.endsWith("/sensitive")
+    ) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
 
 function normalizeAdminUrl(input: RequestInfo | URL): string | null {
   if (typeof window === "undefined") return null;
@@ -37,8 +55,7 @@ function normalizeAdminUrl(input: RequestInfo | URL): string | null {
   try {
     const parsed = new URL(urlStr, window.location.origin);
     if (parsed.origin !== window.location.origin) return null;
-    if (!parsed.pathname.startsWith("/api/admin/")) return null;
-    if (parsed.pathname.startsWith("/api/admin/export")) return null;
+    if (!isCacheableApiPath(parsed.pathname)) return null;
     return `${parsed.pathname}${parsed.search}`;
   } catch {
     return null;
@@ -86,8 +103,13 @@ export function invalidateAdminApiCache(pathPrefix?: string) {
     return;
   }
   const basePath = pathPrefix.split("?")[0];
+  const isCustomerBank = basePath.startsWith("/api/customer/data/bank/");
   for (const key of Array.from(cache.keys())) {
-    if (
+    if (isCustomerBank) {
+      if (key.startsWith("/api/customer/data/bank/")) {
+        cache.delete(key);
+      }
+    } else if (
       key.startsWith(basePath) ||
       key.startsWith("/api/admin/dashboard") ||
       key.startsWith("/api/admin/logs")
@@ -98,7 +120,7 @@ export function invalidateAdminApiCache(pathPrefix?: string) {
 }
 
 export function prefetchAdminApi(apiPath: string) {
-  if (typeof window === "undefined" || !apiPath.startsWith("/api/admin/")) return;
+  if (typeof window === "undefined" || !isCacheableApiPath(apiPath.split("?")[0])) return;
   const cached = cache.get(apiPath);
   if (cached && Date.now() - cached.ts < STALE_REVALIDATE_MS) return;
   void fetchAndStore(apiPath).catch(() => {});

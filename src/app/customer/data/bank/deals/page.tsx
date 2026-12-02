@@ -15,14 +15,33 @@ import {
   X,
   Search,
   Check,
-  Users,
   Link2,
+  Camera,
+  Trash2,
+  Loader2,
+  Image as ImageIcon,
 } from "lucide-react";
 import { useCustomerDataBank } from "@/context/CustomerDataBankContext";
 import type {
   CustomerBankDeal,
   CustomerBankFormLinkRow,
 } from "@/types/customerBank";
+
+function parseDealPhotos(raw: unknown): string[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw.map((x) => String(x || "").trim()).filter(Boolean);
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.map((x) => String(x || "").trim()).filter(Boolean)
+        : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
 
 function DealsRegistryContent() {
   const searchParams = useSearchParams();
@@ -45,9 +64,11 @@ function DealsRegistryContent() {
     deal_date: "",
     deal_status: "In Progress",
     remarks: "",
+    photo_urls: [] as string[],
   });
+  const [uploadingDealPhoto, setUploadingDealPhoto] = useState(false);
 
-  // View Participants Drawer/Modal
+  // View Deal & Participants Drawer/Modal
   const [viewingDeal, setViewingDeal] = useState<{
     deal: CustomerBankDeal;
     participants: Array<{
@@ -58,6 +79,7 @@ function DealsRegistryContent() {
       customer_type: string;
       phone_number: string;
       email_id: string | null;
+      photo_url?: string | null;
     }>;
   } | null>(null);
 
@@ -116,7 +138,49 @@ function DealsRegistryContent() {
       deal_date: d.deal_date ? String(d.deal_date).slice(0, 10) : "",
       deal_status: d.deal_status,
       remarks: d.remarks || "",
+      photo_urls: parseDealPhotos(d.photo_urls),
     });
+  };
+
+  const uploadDealPhotoFiles = async (files: FileList | null): Promise<string[]> => {
+    if (!files || files.length === 0) return [];
+    setUploadingDealPhoto(true);
+    const urls: string[] = [];
+    try {
+      for (const file of Array.from(files)) {
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("scope", "deal");
+        const res = await fetch("/api/customer/data/bank/upload", { method: "POST", body: fd });
+        const d = await res.json();
+        if (res.ok && d.fileUrl) {
+          urls.push(d.fileUrl);
+        } else {
+          notify(d.error || `Failed to upload ${file.name}`, "error");
+        }
+      }
+      return urls;
+    } finally {
+      setUploadingDealPhoto(false);
+    }
+  };
+
+  const handleSavePhotosInsideView = async (dealId: number, nextPhotos: string[]) => {
+    const res = await fetch("/api/customer/data/bank/deals", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ updateDealPhotos: true, id: dealId, photo_urls: nextPhotos }),
+    });
+    if (!res.ok) {
+      const d = await res.json();
+      notify(d.error || "Failed to update deal photos", "error");
+      return;
+    }
+    setViewingDeal((prev) =>
+      prev ? { ...prev, deal: { ...prev.deal, photo_urls: nextPhotos } } : null
+    );
+    notify("Deal photos updated!");
+    await loadDealsAndLinks();
   };
 
   const handleSaveSharedDeal = async (e: React.FormEvent) => {
@@ -317,7 +381,15 @@ function DealsRegistryContent() {
                     </td>
                     <td className="px-4 py-3">
                       <p className="font-semibold text-[#164B34]">{d.project_name_snapshot}</p>
-                      <p className="text-[11px] text-gray-600">Unit {d.unit_number_snapshot}</p>
+                      <div className="flex items-center gap-2 text-[11px] text-gray-600">
+                        <span>Unit {d.unit_number_snapshot}</span>
+                        {parseDealPhotos(d.photo_urls).length > 0 && (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-[#F6F7F2] px-1.5 py-0.5 text-[10px] font-semibold text-[#164B34]">
+                            <ImageIcon className="h-2.5 w-2.5 text-[#C6A66C]" />
+                            {parseDealPhotos(d.photo_urls).length}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-3">
                       {d.property_type}
@@ -351,10 +423,10 @@ function DealsRegistryContent() {
                         <button
                           type="button"
                           onClick={() => handleViewDeal(d.id)}
-                          title="View Deal Participants"
+                          title="View Complete Deal Details, Photos & Participants"
                           className="rounded-lg bg-[#F6F7F2] p-1.5 text-[#164B34] hover:bg-[#164B34] hover:text-white"
                         >
-                          <Users className="h-3.5 w-3.5" />
+                          <Eye className="h-3.5 w-3.5" />
                         </button>
                         {can("customer_bank.edit") && (
                           <button
@@ -584,6 +656,58 @@ function DealsRegistryContent() {
                   className="w-full rounded-lg border px-3 py-2 text-sm"
                 />
               </div>
+              <div className="sm:col-span-2">
+                <div className="mb-2 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-[#164B34]">
+                    Deal / Property Photos ({editDealForm.photo_urls.length})
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#F6F7F2] px-3 py-1.5 text-xs font-semibold text-[#164B34] hover:bg-[#164B34] hover:text-white">
+                    {uploadingDealPhoto ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Camera className="h-3.5 w-3.5" />
+                    )}
+                    Add Photo(s)
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="hidden"
+                      onChange={async (e) => {
+                        const added = await uploadDealPhotoFiles(e.target.files);
+                        if (added.length > 0) {
+                          setEditDealForm((prev) => ({
+                            ...prev,
+                            photo_urls: [...prev.photo_urls, ...added],
+                          }));
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+                {editDealForm.photo_urls.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {editDealForm.photo_urls.map((url, idx) => (
+                      <div key={idx} className="relative h-16 w-16 overflow-hidden rounded-lg border">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={url} alt={`Deal photo ${idx + 1}`} className="h-full w-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditDealForm((prev) => ({
+                              ...prev,
+                              photo_urls: prev.photo_urls.filter((_, i) => i !== idx),
+                            }))
+                          }
+                          className="absolute right-0.5 top-0.5 rounded-full bg-red-600 p-0.5 text-white shadow"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="mt-5 flex justify-end gap-2 border-t pt-4">
@@ -605,22 +729,126 @@ function DealsRegistryContent() {
         </div>
       )}
 
-      {/* View Deal Participants Modal */}
+      {/* View Deal Details, Photos & Participants Modal */}
       {viewingDeal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl">
+          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b pb-3">
               <div>
                 <p className="font-mono text-xs font-bold text-[#C6A66C]">
                   {viewingDeal.deal.deal_code} · {viewingDeal.deal.project_name_snapshot}
                 </p>
                 <h3 className="font-editorial text-2xl font-semibold text-[#0C3323]">
-                  Deal Participants (Unit {viewingDeal.deal.unit_number_snapshot})
+                  Deal Details &amp; Photos (Unit {viewingDeal.deal.unit_number_snapshot})
                 </h3>
               </div>
               <button type="button" onClick={() => setViewingDeal(null)}>
                 <X className="h-4 w-4" />
               </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl border bg-[#F6F7F2] p-4 text-xs sm:grid-cols-4">
+              <div>
+                <span className="block text-[10px] text-gray-500">Property Type</span>
+                <strong>{viewingDeal.deal.property_type}</strong>
+              </div>
+              <div>
+                <span className="block text-[10px] text-gray-500">Size</span>
+                <strong>
+                  {viewingDeal.deal.property_size_display
+                    ? `${viewingDeal.deal.property_size_display} ${viewingDeal.deal.property_size_unit}`
+                    : "—"}
+                </strong>
+              </div>
+              <div>
+                <span className="block text-[10px] text-gray-500">Deal Type &amp; Status</span>
+                <strong>
+                  {viewingDeal.deal.deal_type} · {viewingDeal.deal.deal_status}
+                </strong>
+              </div>
+              <div>
+                <span className="block text-[10px] text-gray-500">ATS Date</span>
+                <strong>
+                  {viewingDeal.deal.deal_date
+                    ? String(viewingDeal.deal.deal_date).slice(0, 10)
+                    : "—"}
+                </strong>
+              </div>
+              <div className="col-span-2 sm:col-span-4 border-t border-[#164B34]/10 pt-2">
+                <span className="block text-[10px] text-gray-500">Complete Property Details</span>
+                <p className="font-medium text-[#0C3323]">
+                  {viewingDeal.deal.complete_property_details}
+                </p>
+              </div>
+            </div>
+
+            {/* Deal Photos Section Inside Deals Registry */}
+            <div className="mt-4 rounded-xl border p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#164B34]">
+                  <ImageIcon className="h-3.5 w-3.5 text-[#C6A66C]" />
+                  Property / Deal Photos ({parseDealPhotos(viewingDeal.deal.photo_urls).length})
+                </h4>
+                {(can("customer_bank.create") || can("customer_bank.edit")) && (
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#164B34] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0C3323]">
+                    {uploadingDealPhoto ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Camera className="h-3.5 w-3.5 text-[#E0C796]" />
+                    )}
+                    Add Photo(s)
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="hidden"
+                      onChange={async (e) => {
+                        const existing = parseDealPhotos(viewingDeal.deal.photo_urls);
+                        const added = await uploadDealPhotoFiles(e.target.files);
+                        if (added.length > 0) {
+                          await handleSavePhotosInsideView(viewingDeal.deal.id, [
+                            ...existing,
+                            ...added,
+                          ]);
+                        }
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+
+              {parseDealPhotos(viewingDeal.deal.photo_urls).length === 0 ? (
+                <p className="mt-3 text-center text-xs text-gray-400">
+                  No photos uploaded for this deal yet.
+                </p>
+              ) : (
+                <div className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-5">
+                  {parseDealPhotos(viewingDeal.deal.photo_urls).map((url, idx) => (
+                    <div key={idx} className="group relative aspect-square overflow-hidden rounded-xl border bg-gray-50">
+                      <a href={url} target="_blank" rel="noreferrer" className="block h-full w-full">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={url} alt={`Deal photo ${idx + 1}`} className="h-full w-full object-cover" />
+                      </a>
+                      {can("customer_bank.edit") && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const existing = parseDealPhotos(viewingDeal.deal.photo_urls);
+                            void handleSavePhotosInsideView(
+                              viewingDeal.deal.id,
+                              existing.filter((_, i) => i !== idx)
+                            );
+                          }}
+                          title="Delete Photo"
+                          className="absolute right-1 top-1 rounded-full bg-red-600/90 p-1 text-white opacity-90 hover:bg-red-700"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="mt-4 divide-y rounded-xl border">
@@ -634,22 +862,32 @@ function DealsRegistryContent() {
                     key={p.deal_customer_id}
                     className="flex flex-wrap items-center justify-between gap-3 p-3.5 text-xs"
                   >
-                    <div>
-                      <span
-                        className={`mr-2 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          p.customer_type === "Buyer"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-amber-100 text-amber-800"
-                        }`}
-                      >
-                        {p.customer_type}
-                      </span>
-                      <strong className="text-[#0C3323]">
-                        {p.customer_code} · {p.customer_name}
-                      </strong>
-                      <p className="mt-0.5 text-[11px] text-gray-500">
-                        {p.phone_number} {p.email_id ? `· ${p.email_id}` : ""}
-                      </p>
+                    <div className="flex items-center gap-3">
+                      {p.photo_url && (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={p.photo_url}
+                          alt={p.customer_name}
+                          className="h-9 w-9 rounded-full border border-[#C6A66C]/50 object-cover"
+                        />
+                      )}
+                      <div>
+                        <span
+                          className={`mr-2 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            p.customer_type === "Buyer"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {p.customer_type}
+                        </span>
+                        <strong className="text-[#0C3323]">
+                          {p.customer_code} · {p.customer_name}
+                        </strong>
+                        <p className="mt-0.5 text-[11px] text-gray-500">
+                          {p.phone_number} {p.email_id ? `· ${p.email_id}` : ""}
+                        </p>
+                      </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <Link

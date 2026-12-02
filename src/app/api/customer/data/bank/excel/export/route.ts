@@ -15,7 +15,8 @@ export async function GET(req: NextRequest) {
     await ensureCustomerBankSchema();
 
     const { searchParams } = new URL(req.url);
-    const includeSensitive = searchParams.get("includeSensitive") === "1";
+    const isTemplate = searchParams.get("template") === "1";
+    const includeSensitive = !isTemplate && searchParams.get("includeSensitive") === "1";
 
     if (includeSensitive) {
       // Unmasked PAN/Aadhaar exports require explicit elevated permission and are strictly audited
@@ -123,21 +124,45 @@ export async function GET(req: NextRequest) {
       params.push(t, t, t, t, t, t);
     }
 
-    const rows = await query<Record<string, unknown>>(
-      `SELECT d.deal_code, c.customer_code, c.customer_name, c.father_husband_name,
-              c.pan_masked, c.pan_encrypted, c.aadhaar_masked, c.aadhaar_last4, c.aadhaar_encrypted,
-              c.complete_address, c.phone_number, c.email_id,
-              dc.customer_type, d.deal_type, d.complete_property_details,
-              d.unit_number_snapshot AS unit_number, d.project_name_snapshot AS project_name,
-              d.property_type, d.property_size_display, d.property_size_unit,
-              d.deal_date, d.deal_status
-       FROM customer_bank_deal_customers dc
-       JOIN customer_bank_deals d ON d.id = dc.deal_id
-       JOIN customer_bank_customers c ON c.id = dc.customer_id
-       WHERE ${conds.join(" AND ")}
-       ORDER BY d.deal_code ASC, FIELD(dc.customer_type, 'Buyer', 'Seller'), c.customer_code ASC`,
-      params
-    );
+    const rows = isTemplate
+      ? [
+          {
+            deal_code: "",
+            customer_code: "",
+            customer_name: "Sample Buyer Name",
+            father_husband_name: "Father Name",
+            pan_masked: "ABCDE1234F",
+            aadhaar_masked: "1234",
+            complete_address: "Sector 132, Noida, UP",
+            phone_number: "+91 9800000000",
+            email_id: "sample@example.com",
+            customer_type: "Buyer",
+            deal_type: "Fresh",
+            complete_property_details: "Sample Unit Details (Delete this sample row before importing)",
+            unit_number: "A-101",
+            project_name: "ORION ONE32",
+            property_type: "Office Suit",
+            property_size_display: "525",
+            property_size_unit: "Sq. Ft.",
+            deal_date: "2026-12-01",
+            deal_status: "In Progress",
+          } as Record<string, unknown>,
+        ]
+      : await query<Record<string, unknown>>(
+          `SELECT d.deal_code, c.customer_code, c.customer_name, c.father_husband_name,
+                  c.pan_masked, c.pan_encrypted, c.aadhaar_masked, c.aadhaar_last4, c.aadhaar_encrypted,
+                  c.complete_address, c.phone_number, c.email_id,
+                  dc.customer_type, d.deal_type, d.complete_property_details,
+                  d.unit_number_snapshot AS unit_number, d.project_name_snapshot AS project_name,
+                  d.property_type, d.property_size_display, d.property_size_unit,
+                  d.deal_date, d.deal_status
+           FROM customer_bank_deal_customers dc
+           JOIN customer_bank_deals d ON d.id = dc.deal_id
+           JOIN customer_bank_customers c ON c.id = dc.customer_id
+           WHERE ${conds.join(" AND ")}
+           ORDER BY d.deal_code ASC, FIELD(dc.customer_type, 'Buyer', 'Seller'), c.customer_code ASC`,
+          params
+        );
 
     const wb = new ExcelJS.Workbook();
     wb.creator = "Growth Realtech Customer Data Bank";
@@ -315,7 +340,9 @@ export async function GET(req: NextRequest) {
       day: "2-digit",
     }).format(new Date());
 
-    const filename = `growth-realtech-customer-data-bank-${includeSensitive ? "full" : "masked"}-${today}.xlsx`;
+    const filename = isTemplate
+      ? `growth-realtech-customer-data-bank-import-template.xlsx`
+      : `growth-realtech-customer-data-bank-${includeSensitive ? "full" : "masked"}-${today}.xlsx`;
 
     await logCustomerBankAudit({
       actorId: actor.id,
