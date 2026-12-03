@@ -75,14 +75,17 @@ interface ColumnDef {
 
 const MASTER_COLUMNS: ColumnDef[] = [
   { key: "deal_code", label: "DEAL ID", sortKey: "deal_code", compact: true, minWidth: "120px" },
-  { key: "customer_code", label: "CUSTOMER ID", sortKey: "customer_code", compact: true, minWidth: "130px" },
-  { key: "customer_name", label: "CUSTOMER NAME", sortKey: "customer_name", compact: true, minWidth: "170px" },
+  { key: "photo_url", label: "PHOTO (Y/N)", compact: true, minWidth: "95px" },
+  { key: "customer_code", label: "CLIENT ID", sortKey: "customer_code", compact: true, minWidth: "130px" },
+  { key: "customer_name", label: "CLIENT NAME", sortKey: "customer_name", compact: true, minWidth: "170px" },
   { key: "father_husband_name", label: "FATHER / HUSBAND NAME", compact: false, minWidth: "170px" },
+  { key: "phone_number", label: "PHONE NO", compact: true, minWidth: "130px" },
+  { key: "email_id", label: "EMAIL ID", compact: false, minWidth: "190px" },
+  { key: "gender", label: "GENDER", compact: false, minWidth: "95px" },
+  { key: "date_of_birth", label: "DOB", compact: false, minWidth: "115px" },
   { key: "pan_masked", label: "PAN NO.", compact: false, minWidth: "135px" },
   { key: "aadhaar_masked", label: "AADHAAR CARD NO.", compact: false, minWidth: "160px" },
   { key: "complete_address", label: "ADDRESS", compact: false, minWidth: "220px" },
-  { key: "phone_number", label: "PHONE NO", compact: true, minWidth: "130px" },
-  { key: "email_id", label: "EMAIL ID", compact: false, minWidth: "190px" },
   { key: "customer_type", label: "CUSTOMER TYPE", sortKey: "customer_type", compact: true, minWidth: "120px" },
   { key: "deal_type", label: "DEAL TYPE", sortKey: "deal_type", compact: true, minWidth: "110px" },
   { key: "complete_property_details", label: "COMPLETE PROPERTY DETAILS", compact: false, minWidth: "240px" },
@@ -92,6 +95,8 @@ const MASTER_COLUMNS: ColumnDef[] = [
   { key: "property_size", label: "SIZE", sortKey: "property_size", compact: true, minWidth: "120px" },
   { key: "deal_date", label: "DEAL DATE (ATS)", sortKey: "deal_date", compact: true, minWidth: "125px" },
   { key: "deal_status", label: "DEAL STATUS", sortKey: "deal_status", compact: true, minWidth: "135px" },
+  { key: "sales_person_names", label: "SALES PERSON", compact: true, minWidth: "190px" },
+  { key: "deal_created_at", label: "CREATION DATE", sortKey: "created_at", compact: true, minWidth: "150px" },
 ];
 
 const DEFAULT_FILTERS = {
@@ -537,6 +542,24 @@ function CustomersMasterContent() {
             {row.deal_code}
           </Link>
         );
+      case "photo_url":
+        return row.photo_url ? (
+          <div className="flex items-center gap-1.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={row.photo_url}
+              alt={row.customer_name}
+              className="h-7 w-7 rounded-full border border-[#C6A66C]/60 object-cover"
+            />
+            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+              YES
+            </span>
+          </div>
+        ) : (
+          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">
+            NO
+          </span>
+        );
       case "customer_code":
         return (
           <Link
@@ -548,27 +571,25 @@ function CustomersMasterContent() {
         );
       case "customer_name":
         return (
-          <div className="flex items-center gap-2">
-            {row.photo_url && (
-              /* eslint-disable-next-line @next/next/no-img-element */
-              <img
-                src={row.photo_url}
-                alt={row.customer_name}
-                className="h-7 w-7 shrink-0 rounded-full border border-[#C6A66C]/60 object-cover"
-              />
+          <div>
+            <p className="font-semibold text-slate-900">{row.customer_name}</p>
+            {row.is_archived === 1 && (
+              <span className="inline-block rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-600">
+                Archived
+              </span>
             )}
-            <div>
-              <p className="font-semibold text-slate-900">{row.customer_name}</p>
-              {row.is_archived === 1 && (
-                <span className="inline-block rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-600">
-                  Archived
-                </span>
-              )}
-            </div>
           </div>
         );
       case "father_husband_name":
         return <span className="text-slate-700">{row.father_husband_name || "—"}</span>;
+      case "phone_number":
+        return <span className="font-mono text-xs font-medium text-slate-800">{row.phone_number}</span>;
+      case "email_id":
+        return <span className="text-xs text-slate-700">{row.email_id || "—"}</span>;
+      case "gender":
+        return <span className="text-xs text-slate-700">{row.gender || "—"}</span>;
+      case "date_of_birth":
+        return <span className="font-mono text-xs text-slate-700">{formatDate(row.date_of_birth)}</span>;
       case "pan_masked":
         return (
           <span className="font-mono text-xs text-slate-700">
@@ -634,6 +655,18 @@ function CustomersMasterContent() {
             {row.deal_status}
           </span>
         );
+      case "sales_person_names":
+        return (
+          <span className="text-xs font-medium text-[#164B34]">
+            {row.sales_person_names || "—"}
+          </span>
+        );
+      case "deal_created_at":
+        return (
+          <span className="font-mono text-[11px] text-slate-600">
+            {row.deal_created_at || (row.created_at ? String(row.created_at).slice(0, 16).replace("T", " ") : "—")}
+          </span>
+        );
       default:
         return "—";
     }
@@ -645,7 +678,7 @@ function CustomersMasterContent() {
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#164B34]/12 bg-white p-4 shadow-sm">
         <div>
           <h2 className="font-serif text-xl font-bold text-[#164B34]">
-            Master Customer Data Bank (18 Columns)
+            Client Data Bank (23 Columns)
           </h2>
           <p className="text-xs text-slate-500">
             Showing {rows.length} of {total} deal-customer assignments • Masked PII by default

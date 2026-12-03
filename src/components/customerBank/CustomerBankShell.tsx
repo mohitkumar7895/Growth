@@ -19,6 +19,11 @@ import {
   AlertTriangle,
   KeyRound,
   Loader2,
+  UserPlus,
+  UserCheck,
+  ClipboardList,
+  Trash2,
+  Link2,
 } from "lucide-react";
 import type { AdminSessionUser } from "@/lib/auth";
 import type { CustomerBankDropdownOption, CustomerBankProject } from "@/types/customerBank";
@@ -39,15 +44,22 @@ interface NavLink {
   apiUrls: string[];
   icon: React.ComponentType<{ className?: string }>;
   permission?: string;
+  section?: string;
+  newWindow?: boolean;
 }
 
 const NAV_LINKS: NavLink[] = [
-  { label: "Dashboard", href: "/customer/data/bank", apiUrls: ["/api/customer/data/bank/dashboard", "/api/customer/data/bank/submissions"], icon: LayoutDashboard, permission: "customer_bank.view" },
-  { label: "Add Deal & Customer", href: "/customer/data/bank/add", apiUrls: ["/api/customer/data/bank/dropdowns", "/api/customer/data/bank/projects?activeOnly=1"], icon: FilePlus2, permission: "customer_bank.create" },
-  { label: "Deals Registry", href: "/customer/data/bank/deals", apiUrls: ["/api/customer/data/bank/deals", "/api/customer/data/bank/links"], icon: BriefcaseBusiness, permission: "customer_bank.view" },
-  { label: "Customers & Filter", href: "/customer/data/bank/customers", apiUrls: ["/api/customer/data/bank/customers?page=1&pageSize=25&sortBy=deal_code&sortDir=desc"], icon: Users, permission: "customer_bank.view" },
-  { label: "Projects & Units", href: "/customer/data/bank/projects", apiUrls: ["/api/customer/data/bank/projects"], icon: Building2, permission: "customer_bank.view" },
-  { label: "Dropdowns & Settings", href: "/customer/data/bank/settings", apiUrls: ["/api/customer/data/bank/dropdowns"], icon: SlidersHorizontal, permission: "customer_bank.dropdowns.manage" },
+  { label: "Dashboard", href: "/customer/data/bank", apiUrls: ["/api/customer/data/bank/dashboard", "/api/customer/data/bank/submissions"], icon: LayoutDashboard, permission: "customer_bank.view", section: "Core" },
+  { label: "Property & Unit", href: "/customer/data/bank/projects", apiUrls: ["/api/customer/data/bank/projects"], icon: Building2, permission: "customer_bank.view", section: "Profile Creation" },
+  { label: "Client Code", href: "/customer/data/bank/profiles/clients", apiUrls: ["/api/customer/data/bank/profiles/clients"], icon: UserPlus, permission: "customer_bank.view", section: "Profile Creation" },
+  { label: "Sales Person Code", href: "/customer/data/bank/profiles/sales-persons", apiUrls: ["/api/customer/data/bank/profiles/sales-persons"], icon: UserCheck, permission: "customer_bank.view", section: "Profile Creation" },
+  { label: "Create Deal", href: "/customer/data/bank/add", apiUrls: ["/api/customer/data/bank/dropdowns", "/api/customer/data/bank/projects?activeOnly=1", "/api/customer/data/bank/profiles/sales-persons?activeOnly=1"], icon: FilePlus2, permission: "customer_bank.create", section: "Deals" },
+  { label: "Deal Register", href: "/customer/data/bank/deals", apiUrls: ["/api/customer/data/bank/deals"], icon: BriefcaseBusiness, permission: "customer_bank.view", section: "Display & Modify" },
+  { label: "Client Register", href: "/customer/data/bank/client-register", apiUrls: ["/api/customer/data/bank/profiles/clients"], icon: ClipboardList, permission: "customer_bank.view", section: "Display & Modify" },
+  { label: "Client Data Bank", href: "/customer/data/bank/customers", apiUrls: ["/api/customer/data/bank/customers?page=1&pageSize=25&sortBy=deal_code&sortDir=desc"], icon: Users, permission: "customer_bank.view", section: "Display & Modify" },
+  { label: "Delete / Mark Inactive", href: "/customer/data/bank/manage", apiUrls: ["/api/customer/data/bank/projects", "/api/customer/data/bank/profiles/clients", "/api/customer/data/bank/deals", "/api/customer/data/bank/profiles/sales-persons"], icon: Trash2, permission: "customer_bank.archive", section: "Governance" },
+  { label: "Generated Client Form Links", href: "/customer/data/bank/links", apiUrls: ["/api/customer/data/bank/links", "/api/customer/data/bank/submissions"], icon: Link2, permission: "customer_bank.links.manage", section: "Governance", newWindow: true },
+  { label: "Dropdowns & Settings", href: "/customer/data/bank/settings", apiUrls: ["/api/customer/data/bank/dropdowns"], icon: SlidersHorizontal, permission: "customer_bank.dropdowns.manage", section: "Governance" },
 ];
 
 function ForcePasswordChangeScreen({ user }: { user: AdminSessionUser }) {
@@ -208,23 +220,14 @@ function InnerShell({
     if (user.mustChangePassword) return;
     installAdminFetchCache();
 
-    const routeTimer = setTimeout(() => {
-      for (const item of visibleLinks) {
-        router.prefetch(item.href);
-      }
-    }, 60);
-
+    // Gently warm only top core APIs after initial render settles; other tabs warm on hover
     const apiTimer = setTimeout(() => {
-      prefetchAdminApi("/api/customer/data/bank/properties?activeOnly=1");
-      for (const item of visibleLinks) {
-        for (const url of item.apiUrls) {
-          prefetchAdminApi(url);
-        }
-      }
-    }, 80);
+      prefetchAdminApi("/api/customer/data/bank/deals?");
+      prefetchAdminApi("/api/customer/data/bank/profiles/clients?q=");
+      prefetchAdminApi("/api/customer/data/bank/profiles/sales-persons?activeOnly=1");
+    }, 350);
 
     return () => {
-      clearTimeout(routeTimer);
       clearTimeout(apiTimer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -308,33 +311,50 @@ function InnerShell({
         </button>
       </div>
 
-      <nav className="flex-1 space-y-1.5 overflow-y-auto px-3 py-4">
-        <p className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#C6A66C]/80">
-          Customer Data Bank
-        </p>
-        {visibleLinks.map((item) => {
+      <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+        {visibleLinks.map((item, idx) => {
           const Icon = item.icon;
+          const prevSection = idx > 0 ? visibleLinks[idx - 1].section : undefined;
+          const showHeading = item.section && item.section !== prevSection && item.section !== "Core";
           const active =
             item.href === "/customer/data/bank"
               ? pathname === "/customer/data/bank"
               : pathname.startsWith(item.href);
           return (
-            <Link
-              key={item.href}
-              href={item.href}
-              prefetch={true}
-              onMouseEnter={() => handlePrefetch(item)}
-              onFocus={() => handlePrefetch(item)}
-              onClick={() => setSidebarOpen(false)}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-xs font-medium transition-colors duration-100 ${
-                active
-                  ? "bg-[#164B34] text-[#E0C796] shadow-sm ring-1 ring-[#C6A66C]/40"
-                  : "text-white/80 hover:bg-white/5 hover:text-white"
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span>{item.label}</span>
-            </Link>
+            <div key={item.href}>
+              {showHeading && (
+                <p className="mb-1 mt-3 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#C6A66C]/85">
+                  {item.section}
+                </p>
+              )}
+              <div className="flex items-center gap-1">
+                <Link
+                  href={item.href}
+                  prefetch={true}
+                  onMouseEnter={() => handlePrefetch(item)}
+                  onFocus={() => handlePrefetch(item)}
+                  onClick={() => setSidebarOpen(false)}
+                  className={`flex flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors duration-100 ${
+                    active
+                      ? "bg-[#164B34] text-[#E0C796] shadow-sm ring-1 ring-[#C6A66C]/40"
+                      : "text-white/80 hover:bg-white/5 hover:text-white"
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </Link>
+                {item.newWindow && (
+                  <Link
+                    href={item.href}
+                    target="_blank"
+                    title="Open in New Window"
+                    className="rounded-lg p-1.5 text-white/60 hover:bg-white/10 hover:text-[#E0C796]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </Link>
+                )}
+              </div>
+            </div>
           );
         })}
       </nav>

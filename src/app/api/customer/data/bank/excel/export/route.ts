@@ -128,14 +128,17 @@ export async function GET(req: NextRequest) {
       ? [
           {
             deal_code: "",
+            photo_url: "",
             customer_code: "",
-            customer_name: "Sample Buyer Name",
+            customer_name: "Sample Client Name",
             father_husband_name: "Father Name",
-            pan_masked: "ABCDE1234F",
-            aadhaar_masked: "1234",
-            complete_address: "Sector 132, Noida, UP",
             phone_number: "+91 9800000000",
             email_id: "sample@example.com",
+            gender: "Male",
+            date_of_birth: "1988-05-14",
+            pan_masked: "ABCDE1234F",
+            aadhaar_masked: "1234",
+            complete_address: "Sector 132, Noida, UP - 201304",
             customer_type: "Buyer",
             deal_type: "Fresh",
             complete_property_details: "Sample Unit Details (Delete this sample row before importing)",
@@ -146,16 +149,25 @@ export async function GET(req: NextRequest) {
             property_size_unit: "Sq. Ft.",
             deal_date: "2026-12-01",
             deal_status: "In Progress",
+            sales_person_names: "GR-SPID-001",
+            deal_created_at: "",
           } as Record<string, unknown>,
         ]
       : await query<Record<string, unknown>>(
-          `SELECT d.deal_code, c.customer_code, c.customer_name, c.father_husband_name,
+          `SELECT d.deal_code, c.photo_url, c.customer_code, c.customer_name, c.father_husband_name,
+                  c.phone_number, c.email_id, c.gender,
+                  DATE_FORMAT(c.date_of_birth, '%Y-%m-%d') AS date_of_birth,
                   c.pan_masked, c.pan_encrypted, c.aadhaar_masked, c.aadhaar_last4, c.aadhaar_encrypted,
-                  c.complete_address, c.phone_number, c.email_id,
+                  c.complete_address,
                   dc.customer_type, d.deal_type, d.complete_property_details,
                   d.unit_number_snapshot AS unit_number, d.project_name_snapshot AS project_name,
                   d.property_type, d.property_size_display, d.property_size_unit,
-                  d.deal_date, d.deal_status
+                  d.deal_date, d.deal_status,
+                  (SELECT GROUP_CONCAT(CONCAT(sp.sales_person_code, ' - ', sp.name) ORDER BY dsp.sort_order ASC, dsp.id ASC SEPARATOR ', ')
+                   FROM customer_bank_deal_sales_persons dsp
+                   JOIN customer_bank_sales_persons sp ON sp.id = dsp.sales_person_id
+                   WHERE dsp.deal_id = d.id) AS sales_person_names,
+                  DATE_FORMAT(d.created_at, '%Y-%m-%d %H:%i') AS deal_created_at
            FROM customer_bank_deal_customers dc
            JOIN customer_bank_deals d ON d.id = dc.deal_id
            JOIN customer_bank_customers c ON c.id = dc.customer_id
@@ -169,10 +181,10 @@ export async function GET(req: NextRequest) {
     wb.created = new Date();
 
     // =========================================================================
-    // Sheet 1: Master Data (Original 18-Column Structure, Cleaned Display Labels)
+    // Sheet 1: Master Data (Exact 23-Column Structure matching User Specification)
     // =========================================================================
     const masterWs = wb.addWorksheet("Master Data");
-    masterWs.mergeCells("A1:R1");
+    masterWs.mergeCells("A1:W1");
     const titleCell = masterWs.getCell("A1");
     titleCell.value = `GROWTH REALTECH — CUSTOMER DATA BANK${includeSensitive ? " (AUTHORIZED FULL SENSITIVE EXPORT)" : " (MASKED PRIVACY EXPORT)"}`;
     titleCell.font = { bold: true, size: 14, color: { argb: "FFE0C796" } };
@@ -185,14 +197,17 @@ export async function GET(req: NextRequest) {
 
     const masterHeaders = [
       "DEAL ID",
-      "CUSTOMER ID",
-      "CUSTOMER NAME",
+      "PHOTO",
+      "CLIENT ID",
+      "CLIENT NAME",
       "FATHER / HUSBAND NAME",
+      "PHONE NO",
+      "EMAIL ID",
+      "GENDER",
+      "DOB",
       "PAN NO.",
       "AADHAAR CARD NO.",
       "ADDRESS",
-      "PHONE NO",
-      "EMAIL ID",
       "CUSTOMER TYPE\n(BUYER / SELLER)",
       "DEAL TYPE\n(FRESH / RESALE)",
       "COMPLETE PROPERTY DETAILS",
@@ -202,9 +217,11 @@ export async function GET(req: NextRequest) {
       "SIZE",
       "DEAL DATE (ATS Date)",
       "DEAL STATUS\n(IN PROGRESS / UNDER TRANSFER / COMPLETED)",
+      "SALES PERSON",
+      "CREATION DATE",
     ];
 
-    const masterWidths = [16, 17, 24, 24, 16, 20, 44, 18, 28, 20, 18, 48, 14, 22, 22, 16, 18, 22];
+    const masterWidths = [16, 10, 17, 24, 24, 18, 28, 12, 14, 16, 20, 44, 20, 18, 48, 14, 22, 22, 16, 18, 22, 26, 20];
     masterWidths.forEach((w, i) => {
       masterWs.getColumn(i + 1).width = w;
     });
@@ -226,7 +243,7 @@ export async function GET(req: NextRequest) {
     });
 
     masterWs.views = [{ state: "frozen", ySplit: 3 }];
-    masterWs.autoFilter = { from: "A3", to: "R3" };
+    masterWs.autoFilter = { from: "A3", to: "W3" };
 
     rows.forEach((r, idx) => {
       const rowNum = 4 + idx;
@@ -254,14 +271,17 @@ export async function GET(req: NextRequest) {
       const xlRow = masterWs.getRow(rowNum);
       xlRow.values = [
         String(r.deal_code || ""),
+        r.photo_url ? "YES" : "NO",
         String(r.customer_code || ""),
         String(r.customer_name || ""),
         String(r.father_husband_name || ""),
+        String(r.phone_number || ""),
+        String(r.email_id || ""),
+        String(r.gender || ""),
+        String(r.date_of_birth || ""),
         panVal,
         aadhaarVal,
         String(r.complete_address || ""),
-        String(r.phone_number || ""),
-        String(r.email_id || ""),
         String(r.customer_type || ""),
         String(r.deal_type || ""),
         String(r.complete_property_details || ""),
@@ -271,8 +291,10 @@ export async function GET(req: NextRequest) {
         sizeText,
         dealDateObj && !Number.isNaN(dealDateObj.getTime()) ? dealDateObj : "",
         String(r.deal_status || ""),
+        String(r.sales_person_names || ""),
+        String(r.deal_created_at || ""),
       ];
-      xlRow.getCell(17).numFmt = "yyyy-mm-dd";
+      xlRow.getCell(20).numFmt = "yyyy-mm-dd";
       xlRow.eachCell((cell) => {
         cell.alignment = { vertical: "top", horizontal: "left", wrapText: true };
         cell.border = { bottom: { style: "thin", color: { argb: "FFE2E8E3" } } };

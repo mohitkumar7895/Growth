@@ -3,6 +3,7 @@ import { query, queryOne, execute } from "@/lib/db";
 import { requireCustomerBankUser } from "@/lib/auth";
 import {
   ensureCustomerBankSchema,
+  formatCompleteAddress,
   logCustomerBankAudit,
   packSensitiveIds,
 } from "@/lib/customerBankDb";
@@ -28,8 +29,10 @@ export async function GET(
 
     const customer = await queryOne<Record<string, unknown>>(
       `SELECT id, customer_code, customer_name, father_husband_name,
+              gender, DATE_FORMAT(date_of_birth, '%Y-%m-%d') AS date_of_birth,
               pan_masked, aadhaar_last4, aadhaar_masked, aadhaar_consent_note,
-              complete_address, phone_number, email_id, photo_url, is_archived,
+              address_line1, address_line2, address_line3, city, district, state, pincode,
+              complete_address, phone_number, email_id, photo_url, is_active, is_archived,
               created_at, updated_at
        FROM customer_bank_customers
        WHERE id = ?
@@ -48,13 +51,28 @@ export async function GET(
               d.complete_property_details, d.property_type,
               d.property_size_display AS property_size, d.property_size_unit,
               d.deal_type, DATE_FORMAT(d.deal_date, '%Y-%m-%d') AS deal_date,
-              d.deal_status, d.remarks, d.photo_urls
+              d.deal_status, d.remarks, d.photo_urls, d.document_urls,
+              DATE_FORMAT(d.created_at, '%Y-%m-%d %H:%i') AS deal_created_at,
+              (SELECT GROUP_CONCAT(CONCAT(sp.sales_person_code, ' · ', sp.name) ORDER BY dsp.sort_order ASC, dsp.id ASC SEPARATOR ', ')
+               FROM customer_bank_deal_sales_persons dsp
+               JOIN customer_bank_sales_persons sp ON sp.id = dsp.sales_person_id
+               WHERE dsp.deal_id = d.id) AS sales_person_names
        FROM customer_bank_deal_customers dc
        JOIN customer_bank_deals d ON d.id = dc.deal_id
-       WHERE dc.customer_id = ? AND dc.is_archived = 0
-       ORDER BY d.created_at DESC`,
+       WHERE dc.customer_id = ? AND dc.is_archived = 0 AND d.is_archived = 0
+       ORDER BY COALESCE(d.deal_date, DATE(d.created_at)) DESC, d.created_at DESC`,
       [customerId]
     );
+
+    const dealDates = deals
+      .map((d) => (d.deal_date ? String(d.deal_date) : d.deal_created_at ? String(d.deal_created_at).slice(0, 10) : null))
+      .filter((x): x is string => Boolean(x))
+      .sort()
+      .reverse();
+    const lastDealDate = dealDates[0] || null;
+    const daysSinceLastDeal = lastDealDate
+      ? Math.max(0, Math.floor((Date.now() - new Date(`${lastDealDate}T00:00:00`).getTime()) / 86_400_000))
+      : null;
 
     // Fetch co-participants for all deals this customer belongs to
     const dealIds = deals.map((d) => Number(d.deal_id));
@@ -71,7 +89,16 @@ export async function GET(
     }
 
     return NextResponse.json(
-      { customer, deals, coParticipants },
+      {
+        customer,
+        deals,
+        coParticipants,
+        stats: {
+          noOfDeals: deals.length,
+          lastDealDate,
+          daysSinceLastDeal,
+        },
+      },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {
@@ -124,19 +151,36 @@ export async function PUT(
         aadhaar_hash: existing.aadhaar_hash as string | null,
       },
     });
+    const formattedAddress = formatCompleteAddress(d);
+    const cleanDob = d.date_of_birth && /^\d{4}-\d{2}-\d{2}$/.test(d.date_of_birth) ? d.date_of_birth : null;
 
     await execute(
       `UPDATE customer_bank_customers
        SET customer_name = ?, father_husband_name = ?,
+           gender = CASE WHEN ? = 1 THEN ? ELSE gender END,
+           date_of_birth = CASE WHEN ? = 1 THEN ? ELSE date_of_birth END,
            pan_masked = ?, pan_encrypted = ?, pan_hash = ?,
            aadhaar_last4 = ?, aadhaar_masked = ?, aadhaar_encrypted = ?, aadhaar_hash = ?,
-           aadhaar_consent_note = ?, complete_address = ?, phone_number = ?, email_id = ?,
+           aadhaar_consent_note = ?,
+           address_line1 = CASE WHEN ? = 1 THEN ? ELSE address_line1 END,
+           address_line2 = CASE WHEN ? = 1 THEN ? ELSE address_line2 END,
+           address_line3 = CASE WHEN ? = 1 THEN ? ELSE address_line3 END,
+           city = CASE WHEN ? = 1 THEN ? ELSE city END,
+           district = CASE WHEN ? = 1 THEN ? ELSE district END,
+           state = CASE WHEN ? = 1 THEN ? ELSE state END,
+           pincode = CASE WHEN ? = 1 THEN ? ELSE pincode END,
+           complete_address = ?, phone_number = ?, email_id = ?,
            photo_url = CASE WHEN ? = 1 THEN ? ELSE photo_url END,
+           is_active = COALESCE(?, is_active),
            updated_by = ?
        WHERE id = ?`,
       [
         d.customer_name.trim(),
         d.father_husband_name?.trim() || null,
+        d.gender !== undefined ? 1 : 0,
+        d.gender?.trim() || null,
+        d.date_of_birth !== undefined ? 1 : 0,
+        cleanDob,
         packed.pan_masked,
         packed.pan_encrypted,
         packed.pan_hash,
@@ -145,11 +189,26 @@ export async function PUT(
         packed.aadhaar_encrypted,
         packed.aadhaar_hash,
         d.aadhaar_consent_note?.trim() || (existing.aadhaar_consent_note as string | null) || null,
-        d.complete_address?.trim() || null,
+        d.address_line1 !== undefined ? 1 : 0,
+        d.address_line1?.trim() || null,
+        d.address_line2 !== undefined ? 1 : 0,
+        d.address_line2?.trim() || null,
+        d.address_line3 !== undefined ? 1 : 0,
+        d.address_line3?.trim() || null,
+        d.city !== undefined ? 1 : 0,
+        d.city?.trim() || null,
+        d.district !== undefined ? 1 : 0,
+        d.district?.trim() || null,
+        d.state !== undefined ? 1 : 0,
+        d.state?.trim() || null,
+        d.pincode !== undefined ? 1 : 0,
+        d.pincode?.trim() || null,
+        formattedAddress,
         d.phone_number.trim(),
         d.email_id?.trim() || null,
         d.photo_url !== undefined ? 1 : 0,
         d.photo_url?.trim() || null,
+        d.is_active ?? null,
         actor.id,
         customerId,
       ]

@@ -21,6 +21,8 @@ interface CustomerDetailPayload {
     customer_code: string;
     customer_name: string;
     father_husband_name: string | null;
+    gender?: string | null;
+    date_of_birth?: string | null;
     pan_masked: string | null;
     aadhaar_last4: string | null;
     aadhaar_masked: string | null;
@@ -45,6 +47,8 @@ interface CustomerDetailPayload {
     deal_type: string;
     deal_date: string | null;
     deal_status: string;
+    sales_person_names?: string | null;
+    deal_created_at?: string | null;
     photo_urls?: string | null;
   }>;
   coParticipants: Array<{
@@ -55,6 +59,11 @@ interface CustomerDetailPayload {
     customer_name: string;
     phone_number: string;
   }>;
+  stats?: {
+    noOfDeals: number;
+    lastDealDate: string | null;
+    daysSinceLastDeal: number | null;
+  };
 }
 
 export default function CustomerDataBankViewPage() {
@@ -199,6 +208,13 @@ export default function CustomerDataBankViewPage() {
             </strong>
           </div>
           <div className="rounded-xl bg-[#F6F7F2] p-3.5">
+            <span className="block text-[10px] uppercase text-gray-500">Gender &amp; DOB</span>
+            <strong className="mt-1 block text-sm text-[#0C3323]">
+              {customer.gender || "—"}
+              {customer.date_of_birth ? ` · ${String(customer.date_of_birth).slice(0, 10)}` : ""}
+            </strong>
+          </div>
+          <div className="rounded-xl bg-[#F6F7F2] p-3.5">
             <span className="block text-[10px] uppercase text-gray-500">
               PAN / Aadhaar ({revealed ? "Unmasked" : "Masked"})
             </span>
@@ -209,13 +225,43 @@ export default function CustomerDataBankViewPage() {
               Aadhaar: {revealed ? revealed.aadhaar || "—" : customer.aadhaar_masked || "—"}
             </strong>
           </div>
-          <div className="rounded-xl bg-[#F6F7F2] p-3.5 sm:col-span-2 lg:col-span-3">
+          <div className="rounded-xl bg-[#F6F7F2] p-3.5 sm:col-span-2">
             <span className="flex items-center gap-1 text-[10px] uppercase text-gray-500">
               <MapPin className="h-3 w-3" /> Complete Address
             </span>
             <p className="mt-1 text-sm font-medium text-[#0C3323]">
               {customer.complete_address || "—"}
             </p>
+          </div>
+        </div>
+
+        {/* NEW SECTION: No of Deals, Last Deal Date, Days Since Last Deal */}
+        <div className="mt-5 grid grid-cols-1 gap-4 rounded-xl border border-[#C6A66C]/35 bg-[#0C3323] p-4 text-white sm:grid-cols-3">
+          <div>
+            <span className="block text-[10px] uppercase tracking-wider text-[#E0C796]">
+              No. of Deals
+            </span>
+            <strong className="mt-0.5 block font-mono text-2xl text-white">
+              {data.stats?.noOfDeals ?? deals.length}
+            </strong>
+          </div>
+          <div>
+            <span className="block text-[10px] uppercase tracking-wider text-[#E0C796]">
+              Last Deal Date
+            </span>
+            <strong className="mt-0.5 block font-mono text-xl text-white">
+              {data.stats?.lastDealDate ? String(data.stats.lastDealDate).slice(0, 10) : "—"}
+            </strong>
+          </div>
+          <div>
+            <span className="block text-[10px] uppercase tracking-wider text-[#E0C796]">
+              Days Since Last Deal
+            </span>
+            <strong className="mt-0.5 block font-mono text-xl text-white">
+              {data.stats?.daysSinceLastDeal !== null && data.stats?.daysSinceLastDeal !== undefined
+                ? `${data.stats.daysSinceLastDeal} days`
+                : "—"}
+            </strong>
           </div>
         </div>
       </div>
@@ -246,9 +292,17 @@ export default function CustomerDataBankViewPage() {
                     {d.customer_type}
                   </span>
                 </div>
-                <span className="rounded-full bg-[#F6F7F2] px-3 py-1 text-xs font-semibold text-[#164B34]">
-                  {d.deal_type} · {d.deal_status}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-[#F6F7F2] px-3 py-1 text-xs font-semibold text-[#164B34]">
+                    {d.deal_type} · {d.deal_status}
+                  </span>
+                  <Link
+                    href={`/customer/data/bank/deals?viewDealId=${d.deal_id}`}
+                    className="rounded-lg bg-[#164B34] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#0C3323]"
+                  >
+                    View Deal
+                  </Link>
+                </div>
               </div>
 
               <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">

@@ -61,20 +61,26 @@ export async function GET(req: NextRequest) {
     const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
 
     const links = await query(
-      `SELECT l.id, l.token_prefix, l.deal_id, l.customer_type, l.require_otp,
+      `SELECT l.id, l.token_prefix, COALESCE(l.target_type, 'deal_client') AS target_type,
+              l.deal_id, l.customer_id, l.sales_person_id,
+              l.customer_type, l.require_otp,
               l.collect_pan, l.collect_aadhaar, l.status, l.expires_at, l.opened_at,
               l.submitted_at, l.revoked_at, l.notes, l.created_at,
               d.deal_code, d.project_name_snapshot AS project_name,
               d.unit_number_snapshot AS unit_number, d.complete_property_details,
+              c.customer_code, c.customer_name,
+              sp.sales_person_code, sp.name AS sales_person_name,
               a.name AS created_by_name,
               s.id AS submission_id, s.reference_code
        FROM customer_bank_form_links l
-       JOIN customer_bank_deals d ON d.id = l.deal_id
+       LEFT JOIN customer_bank_deals d ON d.id = l.deal_id
+       LEFT JOIN customer_bank_customers c ON c.id = l.customer_id
+       LEFT JOIN customer_bank_sales_persons sp ON sp.id = l.sales_person_id
        LEFT JOIN admins a ON a.id = l.created_by
        LEFT JOIN customer_bank_submissions s ON s.form_link_id = l.id
        ${where}
        ORDER BY l.created_at DESC
-       LIMIT 100`,
+       LIMIT 150`,
       params
     );
 
@@ -99,12 +105,39 @@ export async function POST(req: NextRequest) {
     }
 
     const d = parsed.data;
-    const deal = await queryOne<{ id: number; deal_code: string; is_archived: number }>(
-      `SELECT id, deal_code, is_archived FROM customer_bank_deals WHERE id = ? LIMIT 1`,
-      [d.deal_id]
-    );
-    if (!deal || deal.is_archived) {
-      return NextResponse.json({ error: "Active deal not found" }, { status: 404 });
+    let dealCode: string | null = null;
+    let profileCode: string | null = null;
+
+    if (d.target_type === "deal_client" || d.deal_id) {
+      if (!d.deal_id) {
+        return NextResponse.json({ error: "Deal selection is required" }, { status: 400 });
+      }
+      const deal = await queryOne<{ id: number; deal_code: string; is_archived: number }>(
+        `SELECT id, deal_code, is_archived FROM customer_bank_deals WHERE id = ? LIMIT 1`,
+        [d.deal_id]
+      );
+      if (!deal || deal.is_archived) {
+        return NextResponse.json({ error: "Active deal not found" }, { status: 404 });
+      }
+      dealCode = deal.deal_code;
+    }
+
+    if (d.customer_id) {
+      const cust = await queryOne<{ id: number; customer_code: string }>(
+        `SELECT id, customer_code FROM customer_bank_customers WHERE id = ? LIMIT 1`,
+        [d.customer_id]
+      );
+      if (!cust) return NextResponse.json({ error: "Client Code not found" }, { status: 404 });
+      profileCode = cust.customer_code;
+    }
+
+    if (d.sales_person_id) {
+      const sp = await queryOne<{ id: number; sales_person_code: string }>(
+        `SELECT id, sales_person_code FROM customer_bank_sales_persons WHERE id = ? LIMIT 1`,
+        [d.sales_person_id]
+      );
+      if (!sp) return NextResponse.json({ error: "Sales Person Code not found" }, { status: 404 });
+      profileCode = sp.sales_person_code;
     }
 
     const rawToken = generateSecureToken(32);
@@ -113,12 +146,16 @@ export async function POST(req: NextRequest) {
 
     const res = await execute(
       `INSERT INTO customer_bank_form_links
-       (token_hash, token_prefix, deal_id, customer_type, require_otp, collect_pan, collect_aadhaar, status, expires_at, created_by, notes)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'Link Generated', DATE_ADD(NOW(), INTERVAL ? HOUR), ?, ?)`,
+       (token_hash, token_prefix, target_type, deal_id, customer_id, sales_person_id,
+        customer_type, require_otp, collect_pan, collect_aadhaar, status, expires_at, created_by, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Link Generated', DATE_ADD(NOW(), INTERVAL ? HOUR), ?, ?)`,
       [
         tokenHash,
         tokenPrefix,
-        deal.id,
+        d.target_type,
+        d.deal_id ?? null,
+        d.customer_id ?? null,
+        d.sales_person_id ?? null,
         d.customer_type,
         d.require_otp ? 1 : 0,
         d.collect_pan ? 1 : 0,
@@ -138,7 +175,7 @@ export async function POST(req: NextRequest) {
       action: "GENERATE_CLIENT_LINK",
       entityType: "form_link",
       entityId: res.insertId,
-      details: `Generated ${d.customer_type} form link (${tokenPrefix}...) for ${deal.deal_code}, expires in ${d.expiry_hours}h`,
+      details: `Generated ${d.target_type} form link (${tokenPrefix}...) ${profileCode || dealCode || "New Profile"}, expires in ${d.expiry_hours}h`,
       ipAddress: getClientIp(req),
     });
 
@@ -147,7 +184,9 @@ export async function POST(req: NextRequest) {
         success: true,
         id: res.insertId,
         tokenPrefix,
-        dealCode: deal.deal_code,
+        targetType: d.target_type,
+        dealCode,
+        profileCode,
         customerType: d.customer_type,
         ...share,
       },
@@ -174,7 +213,10 @@ export async function PUT(req: NextRequest) {
 
     const existing = await queryOne<{
       id: number;
-      deal_id: number;
+      target_type: string | null;
+      deal_id: number | null;
+      customer_id: number | null;
+      sales_person_id: number | null;
       customer_type: "Buyer" | "Seller";
       require_otp: number;
       collect_pan: number;
@@ -222,12 +264,16 @@ export async function PUT(req: NextRequest) {
 
       const ins = await execute(
         `INSERT INTO customer_bank_form_links
-         (token_hash, token_prefix, deal_id, customer_type, require_otp, collect_pan, collect_aadhaar, status, expires_at, created_by, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'Link Generated', DATE_ADD(NOW(), INTERVAL ? HOUR), ?, ?)`,
+         (token_hash, token_prefix, target_type, deal_id, customer_id, sales_person_id,
+          customer_type, require_otp, collect_pan, collect_aadhaar, status, expires_at, created_by, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Link Generated', DATE_ADD(NOW(), INTERVAL ? HOUR), ?, ?)`,
         [
           tokenHash,
           tokenPrefix,
-          existing.deal_id,
+          existing.target_type || "deal_client",
+          existing.deal_id ?? null,
+          existing.customer_id ?? null,
+          existing.sales_person_id ?? null,
           existing.customer_type,
           existing.require_otp,
           existing.collect_pan,

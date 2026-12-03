@@ -20,8 +20,17 @@ export default function CustomerDataBankEditPage() {
     father_husband_name: "",
     phone_number: "",
     email_id: "",
+    gender: "Male",
+    date_of_birth: "",
     pan_number: "",
     aadhaar_number: "",
+    address_line1: "",
+    address_line2: "",
+    address_line3: "",
+    city: "",
+    district: "",
+    state: "",
+    pincode: "",
     complete_address: "",
     photo_url: "",
   });
@@ -48,8 +57,17 @@ export default function CustomerDataBankEditPage() {
           father_husband_name: c.father_husband_name || "",
           phone_number: c.phone_number || "",
           email_id: c.email_id || "",
+          gender: c.gender || "Male",
+          date_of_birth: c.date_of_birth ? String(c.date_of_birth).slice(0, 10) : "",
           pan_number: c.pan_masked || "",
           aadhaar_number: c.aadhaar_masked || "",
+          address_line1: c.address_line1 || "",
+          address_line2: c.address_line2 || "",
+          address_line3: c.address_line3 || "",
+          city: c.city || "",
+          district: c.district || "",
+          state: c.state || "",
+          pincode: c.pincode || "",
           complete_address: c.complete_address || "",
           photo_url: c.photo_url || "",
         });
@@ -256,6 +274,27 @@ export default function CustomerDataBankEditPage() {
             />
           </div>
           <div>
+            <label className="mb-1 block text-xs font-semibold text-[#164B34]">Gender</label>
+            <select
+              value={form.gender}
+              onChange={(e) => setForm({ ...form, gender: e.target.value })}
+              className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm"
+            >
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#164B34]">Date of Birth</label>
+            <input
+              type="date"
+              value={form.date_of_birth}
+              onChange={(e) => setForm({ ...form, date_of_birth: e.target.value })}
+              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
             <label className="mb-1 block text-xs font-semibold text-[#164B34]">PAN Number</label>
             <input
               value={form.pan_number}
@@ -275,13 +314,58 @@ export default function CustomerDataBankEditPage() {
           </div>
           <div className="sm:col-span-2">
             <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-              Complete Address
+              Structured Complete Address
             </label>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                value={form.address_line1}
+                onChange={(e) => setForm({ ...form, address_line1: e.target.value })}
+                placeholder="Address Line 1"
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm sm:col-span-2"
+              />
+              <input
+                value={form.address_line2}
+                onChange={(e) => setForm({ ...form, address_line2: e.target.value })}
+                placeholder="Address Line 2"
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+              />
+              <input
+                value={form.address_line3}
+                onChange={(e) => setForm({ ...form, address_line3: e.target.value })}
+                placeholder="Address Line 3"
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+              />
+              <input
+                value={form.city}
+                onChange={(e) => setForm({ ...form, city: e.target.value })}
+                placeholder="City"
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+              />
+              <input
+                value={form.district}
+                onChange={(e) => setForm({ ...form, district: e.target.value })}
+                placeholder="District"
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+              />
+              <input
+                value={form.state}
+                onChange={(e) => setForm({ ...form, state: e.target.value })}
+                placeholder="State"
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+              />
+              <input
+                value={form.pincode}
+                onChange={(e) => setForm({ ...form, pincode: e.target.value })}
+                placeholder="Pincode"
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+              />
+            </div>
             <textarea
               rows={2}
               value={form.complete_address}
               onChange={(e) => setForm({ ...form, complete_address: e.target.value })}
-              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+              placeholder="Or full address string (auto-updated when structured lines are filled)"
+              className="mt-2 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
             />
           </div>
         </div>

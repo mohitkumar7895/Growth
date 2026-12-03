@@ -33,6 +33,7 @@ import {
   CartesianGrid,
 } from "recharts";
 import { useCustomerDataBank } from "@/context/CustomerDataBankContext";
+import { readAdminCacheJson } from "@/lib/adminCache";
 import type { CustomerBankSubmissionRow } from "@/types/customerBank";
 
 const CHART_COLORS = ["#164B34", "#C6A66C", "#246C49", "#0C3323", "#E0C796"];
@@ -80,9 +81,18 @@ interface DashboardData {
 
 export default function CustomerDataBankDashboardPage() {
   const { can, notify } = useCustomerDataBank();
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [submissions, setSubmissions] = useState<CustomerBankSubmissionRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<DashboardData | null>(() =>
+    readAdminCacheJson<DashboardData>("/api/customer/data/bank/dashboard")
+  );
+  const [submissions, setSubmissions] = useState<CustomerBankSubmissionRow[]>(
+    () =>
+      readAdminCacheJson<{ submissions?: CustomerBankSubmissionRow[] }>(
+        "/api/customer/data/bank/submissions"
+      )?.submissions || []
+  );
+  const [loading, setLoading] = useState(
+    () => !readAdminCacheJson<DashboardData>("/api/customer/data/bank/dashboard")
+  );
   const [reviewing, setReviewing] = useState<CustomerBankSubmissionRow | null>(null);
   const [reviewForm, setReviewForm] = useState({
     customer_name: "",

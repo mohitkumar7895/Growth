@@ -41,11 +41,13 @@ export async function GET(req: NextRequest) {
         params.push(t, t, t);
       }
       const customers = await query(
-        `SELECT id, customer_code, customer_name, father_husband_name,
+        `SELECT id, customer_code, customer_name, father_husband_name, gender,
+                DATE_FORMAT(date_of_birth, '%Y-%m-%d') AS date_of_birth,
                 pan_masked, aadhaar_masked, aadhaar_last4, complete_address,
-                phone_number, email_id
+                address_line1, address_line2, address_line3, city, district, state, pincode,
+                phone_number, email_id, photo_url
          FROM customer_bank_customers
-         ${where}
+         ${where} AND is_active = 1
          ORDER BY customer_code DESC, id DESC
          LIMIT 25`,
         params
@@ -175,6 +177,8 @@ export async function GET(req: NextRequest) {
               c.customer_code,
               c.customer_name,
               c.father_husband_name,
+              c.gender,
+              DATE_FORMAT(c.date_of_birth, '%Y-%m-%d') AS date_of_birth,
               c.pan_masked,
               c.aadhaar_masked,
               c.aadhaar_last4,
@@ -195,8 +199,13 @@ export async function GET(req: NextRequest) {
               d.property_size_unit,
               DATE_FORMAT(d.deal_date, '%Y-%m-%d') AS deal_date,
               d.deal_status,
+              (SELECT GROUP_CONCAT(CONCAT(sp.sales_person_code, ' · ', sp.name) ORDER BY dsp.sort_order ASC, dsp.id ASC SEPARATOR ', ')
+               FROM customer_bank_deal_sales_persons dsp
+               JOIN customer_bank_sales_persons sp ON sp.id = dsp.sales_person_id
+               WHERE dsp.deal_id = d.id) AS sales_person_names,
               CASE WHEN dc.is_archived = 1 OR d.is_archived = 1 OR c.is_archived = 1 THEN 1 ELSE 0 END AS is_archived,
-              dc.created_at
+              dc.created_at,
+              DATE_FORMAT(d.created_at, '%Y-%m-%d %H:%i') AS deal_created_at
        FROM customer_bank_deal_customers dc
        JOIN customer_bank_deals d ON d.id = dc.deal_id
        JOIN customer_bank_customers c ON c.id = dc.customer_id

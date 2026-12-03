@@ -4,6 +4,8 @@ import { requireCustomerBankUser } from "@/lib/auth";
 import {
   allocateSequenceCode,
   ensureCustomerBankSchema,
+  formatCompleteAddress,
+  invalidateServerCustomerBankCache,
   logCustomerBankAudit,
   normalizeProjectName,
   packSensitiveIds,
@@ -27,7 +29,7 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const idParam = searchParams.get("id");
 
-    // Fetch single deal with all linked buyers & sellers
+    // Fetch single deal with all linked buyers, sellers & sales persons
     if (idParam) {
       const dealId = Number(idParam);
       const deal = await queryOne<Record<string, unknown>>(
@@ -37,19 +39,30 @@ export async function GET(req: NextRequest) {
       if (!deal) {
         return NextResponse.json({ error: "Deal not found" }, { status: 404 });
       }
-      const participants = await query<Record<string, unknown>>(
-        `SELECT dc.id AS deal_customer_id, dc.customer_type, dc.sort_order, dc.is_archived AS link_archived,
-                c.id AS customer_id, c.customer_code, c.customer_name, c.father_husband_name,
-                c.pan_masked, c.aadhaar_masked, c.aadhaar_last4, c.complete_address,
-                c.phone_number, c.email_id, c.photo_url, c.is_archived
-         FROM customer_bank_deal_customers dc
-         JOIN customer_bank_customers c ON c.id = dc.customer_id
-         WHERE dc.deal_id = ? AND dc.is_archived = 0
-         ORDER BY FIELD(dc.customer_type, 'Buyer', 'Seller'), dc.sort_order ASC, dc.id ASC`,
-        [dealId]
-      );
+      const [participants, salesPersons] = await Promise.all([
+        query<Record<string, unknown>>(
+          `SELECT dc.id AS deal_customer_id, dc.customer_type, dc.sort_order, dc.is_archived AS link_archived,
+                  c.id AS customer_id, c.customer_code, c.customer_name, c.father_husband_name,
+                  c.gender, DATE_FORMAT(c.date_of_birth, '%Y-%m-%d') AS date_of_birth,
+                  c.pan_masked, c.aadhaar_masked, c.aadhaar_last4, c.complete_address,
+                  c.phone_number, c.email_id, c.photo_url, c.is_active, c.is_archived
+           FROM customer_bank_deal_customers dc
+           JOIN customer_bank_customers c ON c.id = dc.customer_id
+           WHERE dc.deal_id = ? AND dc.is_archived = 0
+           ORDER BY FIELD(dc.customer_type, 'Buyer', 'Seller'), dc.sort_order ASC, dc.id ASC`,
+          [dealId]
+        ),
+        query<Record<string, unknown>>(
+          `SELECT dsp.id AS link_id, sp.id, sp.sales_person_code, sp.name, sp.phone_number, sp.email_id, sp.photo_url
+           FROM customer_bank_deal_sales_persons dsp
+           JOIN customer_bank_sales_persons sp ON sp.id = dsp.sales_person_id
+           WHERE dsp.deal_id = ?
+           ORDER BY dsp.sort_order ASC, dsp.id ASC`,
+          [dealId]
+        ),
+      ]);
       return NextResponse.json(
-        { deal, participants },
+        { deal, participants, salesPersons },
         { headers: { "Cache-Control": "no-store" } }
       );
     }
@@ -96,7 +109,11 @@ export async function GET(req: NextRequest) {
               (SELECT GROUP_CONCAT(CONCAT(c.customer_name, ' (', dc.customer_type, ')') ORDER BY FIELD(dc.customer_type, 'Buyer', 'Seller'), dc.id SEPARATOR ', ')
                FROM customer_bank_deal_customers dc
                JOIN customer_bank_customers c ON c.id = dc.customer_id
-               WHERE dc.deal_id = d.id AND dc.is_archived = 0) AS customer_names
+               WHERE dc.deal_id = d.id AND dc.is_archived = 0) AS customer_names,
+              (SELECT GROUP_CONCAT(CONCAT(sp.sales_person_code, ' · ', sp.name) ORDER BY dsp.sort_order ASC, dsp.id ASC SEPARATOR ', ')
+               FROM customer_bank_deal_sales_persons dsp
+               JOIN customer_bank_sales_persons sp ON sp.id = dsp.sales_person_id
+               WHERE dsp.deal_id = d.id) AS sales_person_names
        FROM customer_bank_deals d
        ${where}
        ORDER BY d.created_at DESC, d.id DESC`,
@@ -233,13 +250,17 @@ export async function POST(req: NextRequest) {
           Array.isArray(d.photo_urls) && d.photo_urls.length > 0
             ? JSON.stringify(d.photo_urls.filter(Boolean))
             : null;
+        const cleanDocUrls =
+          Array.isArray(d.document_urls) && d.document_urls.length > 0
+            ? JSON.stringify(d.document_urls)
+            : null;
 
         const [insDeal] = await conn.execute(
           `INSERT INTO customer_bank_deals
            (deal_code, property_id, project_id, project_name_snapshot, unit_number_snapshot,
             complete_property_details, property_type, property_size_display, property_size_numeric,
-            property_size_unit, deal_type, deal_date, deal_status, remarks, photo_urls, created_by, updated_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            property_size_unit, deal_type, deal_date, deal_status, remarks, photo_urls, document_urls, is_active, created_by, updated_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
           [
             dealCode,
             propertyId,
@@ -256,11 +277,24 @@ export async function POST(req: NextRequest) {
             d.deal_status || "In Progress",
             d.remarks || null,
             cleanPhotoUrls,
+            cleanDocUrls,
             actor.id,
             actor.id,
           ]
         );
         dealId = (insDeal as { insertId: number }).insertId;
+
+        if (Array.isArray(d.sales_person_ids) && d.sales_person_ids.length > 0) {
+          const uniqueSpIds = Array.from(new Set(d.sales_person_ids.map(Number).filter((n) => n > 0)));
+          for (let spIdx = 0; spIdx < uniqueSpIds.length; spIdx++) {
+            await conn.execute(
+              `INSERT IGNORE INTO customer_bank_deal_sales_persons
+               (deal_id, sales_person_id, sort_order, created_by)
+               VALUES (?, ?, ?, ?)`,
+              [dealId, uniqueSpIds[spIdx], spIdx + 1, actor.id]
+            );
+          }
+        }
       }
 
       // Attach or create independent customer profiles (never auto-merge purely on phone/email)
@@ -287,16 +321,22 @@ export async function POST(req: NextRequest) {
             pan: cust.pan_number || null,
             aadhaar: cust.aadhaar_number || null,
           });
+          const formattedAddr = formatCompleteAddress(cust);
+          const cleanDob = cust.date_of_birth && /^\d{4}-\d{2}-\d{2}$/.test(cust.date_of_birth) ? cust.date_of_birth : null;
           const [insCust] = await conn.execute(
             `INSERT INTO customer_bank_customers
-             (customer_code, customer_name, father_husband_name, pan_masked, pan_encrypted, pan_hash,
+             (customer_code, customer_name, father_husband_name, gender, date_of_birth,
+              pan_masked, pan_encrypted, pan_hash,
               aadhaar_last4, aadhaar_masked, aadhaar_encrypted, aadhaar_hash, aadhaar_consent_note,
-              complete_address, phone_number, email_id, photo_url, created_by, updated_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              address_line1, address_line2, address_line3, city, district, state, pincode,
+              complete_address, phone_number, email_id, photo_url, is_active, created_by, updated_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
             [
               customerCode,
               cust.customer_name.trim(),
               cust.father_husband_name?.trim() || null,
+              cust.gender?.trim() || null,
+              cleanDob,
               packed.pan_masked,
               packed.pan_encrypted,
               packed.pan_hash,
@@ -305,7 +345,14 @@ export async function POST(req: NextRequest) {
               packed.aadhaar_encrypted,
               packed.aadhaar_hash,
               cust.aadhaar_consent_note || null,
-              cust.complete_address?.trim() || null,
+              cust.address_line1?.trim() || null,
+              cust.address_line2?.trim() || null,
+              cust.address_line3?.trim() || null,
+              cust.city?.trim() || null,
+              cust.district?.trim() || null,
+              cust.state?.trim() || null,
+              cust.pincode?.trim() || null,
+              formattedAddr,
               cust.phone_number.trim(),
               cust.email_id?.trim() || null,
               cust.photo_url?.trim() || null,
@@ -347,6 +394,7 @@ export async function POST(req: NextRequest) {
       ipAddress: ip,
     });
 
+    invalidateServerCustomerBankCache();
     return NextResponse.json({ success: true, ...result }, { status: 201 });
   } catch (err) {
     if (err instanceof Error && (err.message.startsWith("VALIDATION:") || err.message.startsWith("NOT_FOUND:"))) {
@@ -384,7 +432,66 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ success: true });
     }
 
-    // 2. Archive / Restore entire deal
+    // 2. Archive / Restore entire deal OR toggleActive
+    if (body.toggleActive && body.id) {
+      const id = Number(body.id);
+      const nextActive = body.is_active ? 1 : 0;
+      await execute(`UPDATE customer_bank_deals SET is_active = ?, updated_by = ? WHERE id = ?`, [
+        nextActive,
+        actor.id,
+        id,
+      ]);
+      await logCustomerBankAudit({
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.roleSlug,
+        action: nextActive ? "ACTIVATE_DEAL" : "DEACTIVATE_DEAL",
+        entityType: "deal",
+        entityId: id,
+        details: `${nextActive ? "Activated" : "Marked Inactive"} deal #${id}`,
+        ipAddress: ip,
+      });
+      return NextResponse.json({ success: true, is_active: nextActive });
+    }
+
+    if (body.updateSalesPersons && body.id) {
+      const id = Number(body.id);
+      const spIds = Array.isArray(body.sales_person_ids)
+        ? Array.from(new Set((body.sales_person_ids as unknown[]).map(Number).filter((n) => n > 0)))
+        : [];
+      await withTransaction(async (conn) => {
+        await conn.execute(`DELETE FROM customer_bank_deal_sales_persons WHERE deal_id = ?`, [id]);
+        for (let i = 0; i < spIds.length; i++) {
+          await conn.execute(
+            `INSERT INTO customer_bank_deal_sales_persons (deal_id, sales_person_id, sort_order, created_by)
+             VALUES (?, ?, ?, ?)`,
+            [id, spIds[i], i + 1, actor.id]
+          );
+        }
+      });
+      await logCustomerBankAudit({
+        actorId: actor.id,
+        actorName: actor.name,
+        actorRole: actor.roleSlug,
+        action: "UPDATE_DEAL_SALES_PERSONS",
+        entityType: "deal",
+        entityId: id,
+        details: `Assigned ${spIds.length} Sales Person(s) to deal #${id}`,
+        ipAddress: ip,
+      });
+      return NextResponse.json({ success: true });
+    }
+
+    if (body.updateParticipantRole && body.dealCustomerId) {
+      const dcId = Number(body.dealCustomerId);
+      const nextType = body.customer_type === "Seller" ? "Seller" : "Buyer";
+      await execute(`UPDATE customer_bank_deal_customers SET customer_type = ? WHERE id = ?`, [
+        nextType,
+        dcId,
+      ]);
+      return NextResponse.json({ success: true });
+    }
+
     if (body.toggleArchive && body.id) {
       await requireCustomerBankUser("customer_bank.archive");
       const id = Number(body.id);
@@ -481,6 +588,12 @@ export async function PUT(req: NextRequest) {
             ? JSON.stringify(d.photo_urls.filter(Boolean))
             : null
           : undefined;
+      const cleanDocUrls =
+        d.document_urls !== undefined
+          ? Array.isArray(d.document_urls) && d.document_urls.length > 0
+            ? JSON.stringify(d.document_urls)
+            : null
+          : undefined;
 
       await conn.execute(
         `UPDATE customer_bank_deals
@@ -489,6 +602,7 @@ export async function PUT(req: NextRequest) {
              property_size_numeric = ?, property_size_unit = ?, deal_type = ?, deal_date = ?,
              deal_status = ?, remarks = ?,
              photo_urls = CASE WHEN ? = 1 THEN ? ELSE photo_urls END,
+             document_urls = CASE WHEN ? = 1 THEN ? ELSE document_urls END,
              updated_by = ?
          WHERE id = ?`,
         [
@@ -507,10 +621,26 @@ export async function PUT(req: NextRequest) {
           d.remarks ?? null,
           cleanPhotoUrls !== undefined ? 1 : 0,
           cleanPhotoUrls ?? null,
+          cleanDocUrls !== undefined ? 1 : 0,
+          cleanDocUrls ?? null,
           actor.id,
           d.id,
         ]
       );
+
+      if (Array.isArray(d.sales_person_ids)) {
+        const uniqueSpIds = Array.from(
+          new Set(d.sales_person_ids.map(Number).filter((n) => n > 0))
+        );
+        await conn.execute(`DELETE FROM customer_bank_deal_sales_persons WHERE deal_id = ?`, [d.id]);
+        for (let i = 0; i < uniqueSpIds.length; i++) {
+          await conn.execute(
+            `INSERT INTO customer_bank_deal_sales_persons (deal_id, sales_person_id, sort_order, created_by)
+             VALUES (?, ?, ?, ?)`,
+            [d.id, uniqueSpIds[i], i + 1, actor.id]
+          );
+        }
+      }
     });
 
     await logCustomerBankAudit({
@@ -527,5 +657,43 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ success: true });
   } catch (err) {
     return apiError(err, "Failed to update shared deal details");
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const actor = await requireCustomerBankUser("customer_bank.archive");
+    await ensureCustomerBankSchema();
+
+    const { searchParams } = new URL(req.url);
+    const id = Number(searchParams.get("id"));
+    if (!id) {
+      return NextResponse.json({ error: "Deal ID is required" }, { status: 400 });
+    }
+
+    const existing = await queryOne<{ id: number; deal_code: string }>(
+      `SELECT id, deal_code FROM customer_bank_deals WHERE id = ? LIMIT 1`,
+      [id]
+    );
+    if (!existing) {
+      return NextResponse.json({ error: "Deal not found" }, { status: 404 });
+    }
+
+    await execute(`DELETE FROM customer_bank_deals WHERE id = ?`, [id]);
+
+    await logCustomerBankAudit({
+      actorId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.roleSlug,
+      action: "DELETE_DEAL",
+      entityType: "deal",
+      entityId: existing.deal_code,
+      details: `Permanently deleted deal '${existing.deal_code}'`,
+      ipAddress: getClientIp(req),
+    });
+
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    return apiError(err, "Failed to delete deal");
   }
 }

@@ -29,6 +29,8 @@ interface ParsedExcelRow {
   customer_code: string;
   customer_name: string;
   father_husband_name: string;
+  gender: string;
+  date_of_birth: string;
   pan_raw: string;
   pan_masked: string;
   aadhaar_raw: string;
@@ -106,9 +108,11 @@ function normalizeHeaderText(h: string): string {
 
 function matchColumnKey(normHeader: string): keyof ParsedExcelRow | null {
   if (normHeader.startsWith("DEAL ID")) return "deal_code";
-  if (normHeader.startsWith("CUSTOMER ID")) return "customer_code";
-  if (normHeader.startsWith("CUSTOMER NAME")) return "customer_name";
+  if (normHeader.startsWith("CUSTOMER ID") || normHeader.startsWith("CLIENT ID")) return "customer_code";
+  if (normHeader.startsWith("CUSTOMER NAME") || normHeader.startsWith("CLIENT NAME")) return "customer_name";
   if (normHeader.includes("FATHER") || normHeader.includes("HUSBAND")) return "father_husband_name";
+  if (normHeader === "GENDER" || normHeader.startsWith("GENDER")) return "gender";
+  if (normHeader === "DOB" || normHeader.includes("DATE OF BIRTH")) return "date_of_birth";
   if (normHeader.startsWith("PAN")) return "pan_raw";
   if (normHeader.includes("AADHAAR") || normHeader.includes("ADHAAR")) return "aadhaar_raw";
   if (normHeader.includes("ADDRESS")) return "complete_address";
@@ -252,6 +256,8 @@ export async function POST(req: NextRequest) {
         customer_code: "",
         customer_name: "",
         father_husband_name: "",
+        gender: "",
+        date_of_birth: "",
         pan_raw: "",
         pan_masked: "",
         aadhaar_raw: "",
@@ -275,9 +281,10 @@ export async function POST(req: NextRequest) {
       let hasAnyValue = false;
       for (const [colIdx, key] of colMap.entries()) {
         const cellVal = row.getCell(colIdx).value;
-        if (key === "deal_date") {
-          record.deal_date = cellToIsoDate(cellVal);
-          if (record.deal_date) hasAnyValue = true;
+        if (key === "deal_date" || key === "date_of_birth") {
+          const iso = cellToIsoDate(cellVal);
+          (record as unknown as Record<string, unknown>)[key] = iso;
+          if (iso) hasAnyValue = true;
         } else {
           const text = cellToString(cellVal);
           if (text) hasAnyValue = true;
@@ -365,6 +372,8 @@ export async function POST(req: NextRequest) {
         customer_code: r.customer_code,
         customer_name: r.customer_name,
         father_husband_name: r.father_husband_name,
+        gender: r.gender,
+        date_of_birth: r.date_of_birth,
         pan_masked: r.pan_masked,
         aadhaar_masked: r.aadhaar_masked,
         complete_address: r.complete_address,
@@ -515,16 +524,20 @@ export async function POST(req: NextRequest) {
             pan: row.pan_raw || null,
             aadhaar: row.aadhaar_raw || null,
           });
+          const cleanDob = row.date_of_birth && /^\d{4}-\d{2}-\d{2}$/.test(row.date_of_birth) ? row.date_of_birth : null;
           const [insC] = await conn.execute(
             `INSERT INTO customer_bank_customers
-             (customer_code, customer_name, father_husband_name, pan_masked, pan_encrypted, pan_hash,
+             (customer_code, customer_name, father_husband_name, gender, date_of_birth,
+              pan_masked, pan_encrypted, pan_hash,
               aadhaar_last4, aadhaar_masked, aadhaar_encrypted, aadhaar_hash,
-              complete_address, phone_number, email_id, created_by, updated_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              complete_address, phone_number, email_id, is_active, created_by, updated_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
             [
               customerCode,
               row.customer_name,
               row.father_husband_name || null,
+              row.gender || null,
+              cleanDob,
               packed.pan_masked,
               packed.pan_encrypted,
               packed.pan_hash,

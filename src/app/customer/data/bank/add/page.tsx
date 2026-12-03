@@ -19,12 +19,17 @@ import {
   Camera,
   CheckCircle2,
   User,
+  FileText,
+  Clock,
+  Upload,
 } from "lucide-react";
 import { useCustomerDataBank } from "@/context/CustomerDataBankContext";
 import SearchableSelect from "@/components/customerBank/SearchableSelect";
 import type {
   CustomerBankDeal,
   CustomerBankProperty,
+  CustomerBankSalesPerson,
+  DealDocumentItem,
 } from "@/types/customerBank";
 
 interface ParticipantDraft {
@@ -104,9 +109,14 @@ export default function CustomerDataBankAddPage() {
     deal_status: "In Progress",
     remarks: "",
     photo_urls: [] as string[],
+    document_urls: [] as DealDocumentItem[],
+    sales_person_ids: [] as number[],
   });
 
+  const [salesPersons, setSalesPersons] = useState<CustomerBankSalesPerson[]>([]);
+  const [salesPersonSelect, setSalesPersonSelect] = useState<string>("");
   const [uploadingDealPhoto, setUploadingDealPhoto] = useState(false);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
   const [uploadingParticipantUid, setUploadingParticipantUid] = useState<string | null>(null);
 
   const [participants, setParticipants] = useState<ParticipantDraft[]>([
@@ -147,6 +157,10 @@ export default function CustomerDataBankAddPage() {
 
   useEffect(() => {
     reloadDealsList();
+    fetch("/api/customer/data/bank/profiles/sales-persons?activeOnly=1")
+      .then((r) => (r.ok ? r.json() : { salesPersons: [] }))
+      .then((d) => setSalesPersons(d.salesPersons || []))
+      .catch(() => {});
   }, []);
 
   // Load units whenever selectedProjectId resolves
@@ -238,6 +252,18 @@ export default function CustomerDataBankAddPage() {
         }
         return [];
       })(),
+      document_urls: (() => {
+        try {
+          if (Array.isArray(found.document_urls)) return found.document_urls;
+          if (typeof found.document_urls === "string" && found.document_urls) {
+            return JSON.parse(found.document_urls);
+          }
+        } catch {
+          // ignore
+        }
+        return [];
+      })(),
+      sales_person_ids: Array.isArray(found.sales_person_ids) ? found.sales_person_ids : [],
     });
     notify(`Auto-filled shared deal & property data from ${found.deal_code}`, "info");
   };
@@ -426,6 +452,37 @@ export default function CustomerDataBankAddPage() {
       return null;
     }
     return d.fileUrl as string;
+  };
+
+  const handleDealDocumentUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploadingDoc(true);
+    try {
+      const added: DealDocumentItem[] = [];
+      for (const f of Array.from(files)) {
+        const fd = new FormData();
+        fd.append("file", f);
+        fd.append("scope", "document");
+        const res = await fetch("/api/customer/data/bank/upload", { method: "POST", body: fd });
+        const d = await res.json();
+        if (res.ok && d.fileUrl) {
+          added.push({
+            name: d.originalName || f.name,
+            url: d.fileUrl,
+            fileType: d.fileType || "document",
+            uploadedAt: new Date().toISOString().slice(0, 16).replace("T", " "),
+          });
+        } else {
+          notify(d.error || `Failed to upload ${f.name}`, "error");
+        }
+      }
+      if (added.length > 0) {
+        setDealForm((prev) => ({ ...prev, document_urls: [...prev.document_urls, ...added] }));
+        notify(`Attached ${added.length} document(s)!`);
+      }
+    } finally {
+      setUploadingDoc(false);
+    }
   };
 
   const handleDealPhotoUpload = async (files: FileList | null) => {
@@ -1329,6 +1386,183 @@ export default function CustomerDataBankAddPage() {
               </div>
             ))
           )}
+        </div>
+
+        <div className="mt-6 flex justify-end gap-3 border-t pt-5">
+          <button
+            type="button"
+            onClick={() => setParticipants((p) => [...p, makeBlankParticipant("Buyer")])}
+            className="rounded-lg border border-[#164B34]/25 px-4 py-2 text-xs font-semibold text-[#164B34] hover:bg-[#F6F7F2]"
+          >
+            + Add Another Buyer
+          </button>
+        </div>
+      </section>
+
+      {/* Step 3: Sales Person Details (Multiple Sales Persons supported) */}
+      {dealMode === "new" && (
+        <section className="rounded-2xl border border-[#164B34]/15 bg-white p-6 shadow-sm">
+          <div className="border-b border-gray-100 pb-4">
+            <h2 className="font-editorial text-2xl font-semibold text-[#0C3323]">
+              Step 3 · Sales Person Details ({dealForm.sales_person_ids.length} Selected)
+            </h2>
+            <p className="text-xs text-gray-500">
+              Select one or multiple Sales Person Codes (`GR-SPID-...`). Create new Sales Persons under Profile Creation &rarr; Sales Person Code.
+            </p>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <div className="w-full max-w-md">
+              <SearchableSelect
+                value={salesPersonSelect}
+                onChange={(val) => {
+                  const id = Number(val);
+                  if (id > 0 && !dealForm.sales_person_ids.includes(id)) {
+                    setDealForm((prev) => ({
+                      ...prev,
+                      sales_person_ids: [...prev.sales_person_ids, id],
+                    }));
+                  }
+                  setSalesPersonSelect("");
+                }}
+                options={salesPersons.map((sp) => ({
+                  value: String(sp.id),
+                  label: `${sp.sales_person_code} · ${sp.name}`,
+                  subLabel: sp.phone_number,
+                }))}
+                placeholder="Select Sales Person Code to add..."
+              />
+            </div>
+            <Link
+              href="/customer/data/bank/profiles/sales-persons"
+              className="rounded-lg border border-[#C6A66C]/50 bg-[#F6F7F2] px-3.5 py-2 text-xs font-semibold text-[#0C3323] hover:bg-[#C6A66C]/20"
+            >
+              + Manage Sales Person Codes
+            </Link>
+          </div>
+
+          {dealForm.sales_person_ids.length > 0 && (
+            <div className="mt-4 flex flex-wrap gap-2">
+              {dealForm.sales_person_ids.map((spId) => {
+                const sp = salesPersons.find((s) => s.id === spId);
+                return (
+                  <span
+                    key={spId}
+                    className="inline-flex items-center gap-2 rounded-full border border-[#C6A66C]/50 bg-[#0C3323] px-3.5 py-1.5 text-xs font-semibold text-[#E0C796]"
+                  >
+                    <span>
+                      {sp ? `${sp.sales_person_code} · ${sp.name}` : `Sales Person #${spId}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDealForm((prev) => ({
+                          ...prev,
+                          sales_person_ids: prev.sales_person_ids.filter((id) => id !== spId),
+                        }))
+                      }
+                      className="rounded-full bg-white/15 p-0.5 text-white hover:bg-red-500"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Step 4: Any Remarks, Documents Tab & Creation Date/Time */}
+      <section className="rounded-2xl border border-[#164B34]/15 bg-white p-6 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-4">
+          <div>
+            <h2 className="font-editorial text-2xl font-semibold text-[#0C3323]">
+              Step 4 · Any Remarks &amp; Deal Documents
+            </h2>
+            <p className="text-xs text-gray-500">
+              Capture internal remarks, attach ATS / Allotment / KYC PDFs &amp; documents, and record creation timestamp automatically.
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#F6F7F2] px-3 py-1.5 text-[11px] font-semibold text-[#164B34]">
+            <Clock className="h-3.5 w-3.5 text-[#C6A66C]" />
+            Auto-Captured Creation Timestamp
+          </span>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#164B34]">
+              Any Remarks
+            </label>
+            <textarea
+              rows={4}
+              value={dealForm.remarks}
+              onChange={(e) => setDealForm((prev) => ({ ...prev, remarks: e.target.value }))}
+              placeholder="Enter deal notes, payment schedule terms, broker remarks, or special conditions..."
+              className="w-full rounded-xl border border-gray-200 px-3.5 py-2.5 text-xs outline-none focus:border-[#164B34]"
+            />
+          </div>
+
+          <div className="rounded-xl border border-[#164B34]/15 bg-[#F6F7F2]/60 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0C3323]">
+                <FileText className="h-4 w-4 text-[#C6A66C]" />
+                Documents Tab ({dealForm.document_urls.length})
+              </span>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#164B34] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0C3323]">
+                {uploadingDoc ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5 text-[#E0C796]" />
+                )}
+                Attach Document (PDF / Image / Doc)
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*,.pdf,.doc,.docx,.xls,.xlsx"
+                  className="hidden"
+                  onChange={(e) => void handleDealDocumentUpload(e.target.files)}
+                />
+              </label>
+            </div>
+
+            {dealForm.document_urls.length === 0 ? (
+              <p className="mt-4 text-center text-[11px] text-gray-500">
+                No documents attached yet. Supported: PDF, JPG, PNG, DOC, DOCX, XLS, XLSX.
+              </p>
+            ) : (
+              <ul className="mt-3 space-y-2">
+                {dealForm.document_urls.map((doc, idx) => (
+                  <li
+                    key={idx}
+                    className="flex items-center justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-xs"
+                  >
+                    <a
+                      href={doc.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="truncate font-semibold text-[#164B34] hover:underline"
+                    >
+                      {doc.name}
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDealForm((prev) => ({
+                          ...prev,
+                          document_urls: prev.document_urls.filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="text-red-600 hover:text-red-800"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
 
         <div className="mt-6 flex justify-end gap-3 border-t pt-5">

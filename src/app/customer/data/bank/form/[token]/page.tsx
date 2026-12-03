@@ -11,10 +11,14 @@ import {
   Loader2,
   Building2,
   ArrowUpRight,
+  Camera,
+  User,
 } from "lucide-react";
 
 interface ClientLinkPayload {
   valid: boolean;
+  targetType?: "client" | "sales_person" | "deal_client";
+  profileCode?: string | null;
   linkStatus: string;
   expiresAt: string;
   customerType: "Buyer" | "Seller";
@@ -32,7 +36,7 @@ interface ClientLinkPayload {
     dealType: string;
     dealDate: string | null;
     dealStatus: string;
-  };
+  } | null;
 }
 
 export default function PublicClientBankFormPage() {
@@ -52,11 +56,44 @@ export default function PublicClientBankFormPage() {
     father_husband_name: "",
     phone_number: "",
     email_id: "",
+    gender: "Male",
+    date_of_birth: "",
+    photo_url: "",
+    address_line1: "",
+    address_line2: "",
+    address_line3: "",
+    city: "",
+    district: "",
+    state: "",
+    pincode: "",
     complete_address: "",
     pan_number: "",
     aadhaar_number: "",
     consent_given: false,
   });
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  const handlePhotoUpload = async (file: File) => {
+    setUploadingPhoto(true);
+    setError(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("scope", "customer");
+      fd.append("formToken", token);
+      const res = await fetch("/api/customer/data/bank/upload", { method: "POST", body: fd });
+      const d = await res.json();
+      if (!res.ok) {
+        setError(d.error || "Unable to upload photo.");
+      } else {
+        setForm((prev) => ({ ...prev, photo_url: d.fileUrl }));
+      }
+    } catch {
+      setError("Network error while uploading photo.");
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   // Optional OTP state (shown if requireOtp is enabled on this link)
   const [otp, setOtp] = useState("");
@@ -253,78 +290,129 @@ export default function PublicClientBankFormPage() {
             </div>
           ) : linkData ? (
             <>
-              {/* Shared Read-Only Deal & Property Details */}
+              {/* Shared Read-Only Summary Card */}
               <div className="rounded-2xl border border-[#164B34]/15 bg-[#F6F7F2] p-4 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#164B34]/10 pb-3">
                   <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#164B34]">
                     <Building2 className="h-4 w-4 text-[#C6A66C]" />
-                    <span>Property &amp; Deal Summary (Read-Only)</span>
+                    <span>
+                      {linkData.deal
+                        ? "Property & Deal Summary (Read-Only)"
+                        : linkData.targetType === "sales_person"
+                        ? "Sales Person KYC Registration Form"
+                        : "Client Code KYC Registration Form"}
+                    </span>
                   </div>
                   <span className="rounded-full bg-[#0C3323] px-3 py-1 text-[11px] font-semibold text-[#E0C796]">
-                    {linkData.customerType} Form · {linkData.deal.dealCode}
+                    {linkData.deal
+                      ? `${linkData.customerType} Form · ${linkData.deal.dealCode}`
+                      : linkData.profileCode
+                      ? `${linkData.targetType === "sales_person" ? "Sales Person" : "Client Code"} · ${linkData.profileCode}`
+                      : linkData.targetType === "sales_person"
+                      ? "New Sales Person Profile"
+                      : "New Client Profile"}
                   </span>
                 </div>
-                <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
-                  <div>
-                    <span className="block text-[10px] uppercase text-gray-500">Project Name</span>
-                    <strong className="text-[#0C3323]">{linkData.deal.projectName}</strong>
-                  </div>
-                  <div>
-                    <span className="block text-[10px] uppercase text-gray-500">Unit Number</span>
-                    <strong className="text-[#0C3323]">{linkData.deal.unitNumber}</strong>
-                  </div>
-                  <div>
-                    <span className="block text-[10px] uppercase text-gray-500">Property Type</span>
-                    <strong className="text-[#0C3323]">{linkData.deal.propertyType}</strong>
-                  </div>
-                  <div>
-                    <span className="block text-[10px] uppercase text-gray-500">Size</span>
-                    <strong className="text-[#0C3323]">
-                      {linkData.deal.propertySize
-                        ? `${linkData.deal.propertySize} ${linkData.deal.propertySizeUnit}`
-                        : "As per record"}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="block text-[10px] uppercase text-gray-500">Deal Type</span>
-                    <strong className="text-[#0C3323]">{linkData.deal.dealType}</strong>
-                  </div>
-                  <div>
-                    <span className="block text-[10px] uppercase text-gray-500">Deal Status</span>
-                    <strong className="text-[#0C3323]">{linkData.deal.dealStatus}</strong>
-                  </div>
-                </div>
-                <p className="mt-3 border-t border-[#164B34]/10 pt-2.5 text-xs text-gray-700">
-                  {linkData.deal.completePropertyDetails}
-                </p>
+                {linkData.deal ? (
+                  <>
+                    <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">
+                      <div>
+                        <span className="block text-[10px] uppercase text-gray-500">Project Name</span>
+                        <strong className="text-[#0C3323]">{linkData.deal.projectName}</strong>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] uppercase text-gray-500">Unit Number</span>
+                        <strong className="text-[#0C3323]">{linkData.deal.unitNumber}</strong>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] uppercase text-gray-500">Property Type</span>
+                        <strong className="text-[#0C3323]">{linkData.deal.propertyType}</strong>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] uppercase text-gray-500">Size</span>
+                        <strong className="text-[#0C3323]">
+                          {linkData.deal.propertySize
+                            ? `${linkData.deal.propertySize} ${linkData.deal.propertySizeUnit}`
+                            : "As per record"}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] uppercase text-gray-500">Deal Type</span>
+                        <strong className="text-[#0C3323]">{linkData.deal.dealType}</strong>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] uppercase text-gray-500">Deal Status</span>
+                        <strong className="text-[#0C3323]">{linkData.deal.dealStatus}</strong>
+                      </div>
+                    </div>
+                    <p className="mt-3 border-t border-[#164B34]/10 pt-2.5 text-xs text-gray-700">
+                      {linkData.deal.completePropertyDetails}
+                    </p>
+                  </>
+                ) : (
+                  <p className="mt-2.5 text-xs text-gray-600">
+                    Please complete your verified identity and contact details below. All PAN &amp; Aadhaar information is encrypted at rest.
+                  </p>
+                )}
               </div>
 
               <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+                {/* Optional Photo */}
+                <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[#164B34]/15 bg-[#F6F7F2] p-3.5">
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border bg-white">
+                    {form.photo_url ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img src={form.photo_url} alt="Uploaded" className="h-full w-full object-cover" />
+                    ) : (
+                      <User className="h-7 w-7 text-gray-300" />
+                    )}
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-[11px] font-bold text-[#0C3323]">Photo (Optional)</p>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#164B34] px-3 py-1.5 text-xs font-semibold text-white">
+                      {uploadingPhoto ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Camera className="h-3.5 w-3.5 text-[#E0C796]" />
+                      )}
+                      {form.photo_url ? "Change Photo" : "Upload Photo"}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handlePhotoUpload(f);
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <label className="mb-1.5 block text-[11px] font-bold text-[#536258]">
-                      Full Customer Name *
+                      Full Name *
                     </label>
                     <input
                       required
                       value={form.customer_name}
                       onChange={(e) => setForm({ ...form, customer_name: e.target.value })}
                       placeholder="Enter your full legal name"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-3 text-sm outline-none focus:border-[#164B34]"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-2.5 text-sm outline-none focus:border-[#164B34]"
                     />
                   </div>
                   <div>
                     <label className="mb-1.5 block text-[11px] font-bold text-[#536258]">
-                      Father / Husband Name *
+                      Father / Husband Name
                     </label>
                     <input
-                      required
                       value={form.father_husband_name}
                       onChange={(e) =>
                         setForm({ ...form, father_husband_name: e.target.value })
                       }
                       placeholder="Father or Husband name"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-3 text-sm outline-none focus:border-[#164B34]"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-2.5 text-sm outline-none focus:border-[#164B34]"
                     />
                   </div>
                   <div>
@@ -337,19 +425,47 @@ export default function PublicClientBankFormPage() {
                       value={form.phone_number}
                       onChange={(e) => setForm({ ...form, phone_number: e.target.value })}
                       placeholder="+91 98XXXXXXXX"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-3 text-sm outline-none focus:border-[#164B34]"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-2.5 text-sm outline-none focus:border-[#164B34]"
                     />
                   </div>
                   <div>
                     <label className="mb-1.5 block text-[11px] font-bold text-[#536258]">
-                      Email ID
+                      Email ID *
                     </label>
                     <input
                       type="email"
+                      required
                       value={form.email_id}
                       onChange={(e) => setForm({ ...form, email_id: e.target.value })}
                       placeholder="name@example.com"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-3 text-sm outline-none focus:border-[#164B34]"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-2.5 text-sm outline-none focus:border-[#164B34]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-bold text-[#536258]">
+                      Gender *
+                    </label>
+                    <select
+                      required
+                      value={form.gender}
+                      onChange={(e) => setForm({ ...form, gender: e.target.value })}
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-2.5 text-sm outline-none focus:border-[#164B34]"
+                    >
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-bold text-[#536258]">
+                      Date of Birth *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={form.date_of_birth}
+                      onChange={(e) => setForm({ ...form, date_of_birth: e.target.value })}
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-2.5 text-sm outline-none focus:border-[#164B34]"
                     />
                   </div>
                 </div>
@@ -400,18 +516,58 @@ export default function PublicClientBankFormPage() {
                   </div>
                 )}
 
-                <div>
-                  <label className="mb-1.5 block text-[11px] font-bold text-[#536258]">
+                <div className="rounded-xl border border-[#dce5dc] bg-[#fcfdfb] p-4">
+                  <p className="mb-2.5 text-[11px] font-bold uppercase tracking-wider text-[#164B34]">
                     Complete Address *
-                  </label>
-                  <textarea
-                    required
-                    rows={3}
-                    value={form.complete_address}
-                    onChange={(e) => setForm({ ...form, complete_address: e.target.value })}
-                    placeholder="House/Flat No., Street, Sector, City, State & PIN Code"
-                    className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-3 text-sm outline-none focus:border-[#164B34]"
-                  />
+                  </p>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <input
+                      required
+                      value={form.address_line1}
+                      onChange={(e) => setForm({ ...form, address_line1: e.target.value })}
+                      placeholder="Address Line 1 * (Flat / House / Street)"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm sm:col-span-2"
+                    />
+                    <input
+                      value={form.address_line2}
+                      onChange={(e) => setForm({ ...form, address_line2: e.target.value })}
+                      placeholder="Address Line 2 (Sector / Area)"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm"
+                    />
+                    <input
+                      value={form.address_line3}
+                      onChange={(e) => setForm({ ...form, address_line3: e.target.value })}
+                      placeholder="Address Line 3 (Landmark)"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm"
+                    />
+                    <input
+                      required
+                      value={form.city}
+                      onChange={(e) => setForm({ ...form, city: e.target.value })}
+                      placeholder="City *"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm"
+                    />
+                    <input
+                      value={form.district}
+                      onChange={(e) => setForm({ ...form, district: e.target.value })}
+                      placeholder="District"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm"
+                    />
+                    <input
+                      required
+                      value={form.state}
+                      onChange={(e) => setForm({ ...form, state: e.target.value })}
+                      placeholder="State *"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm"
+                    />
+                    <input
+                      required
+                      value={form.pincode}
+                      onChange={(e) => setForm({ ...form, pincode: e.target.value })}
+                      placeholder="Pincode *"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm"
+                    />
+                  </div>
                 </div>
 
                 {(linkData.collectPan || linkData.collectAadhaar) && (

@@ -15,11 +15,14 @@ interface CacheEntry {
   ts: number;
 }
 
-const CACHE_TTL_MS = 90_000;
-const STALE_REVALIDATE_MS = 10_000;
+const CACHE_TTL_MS = 120_000;
+const STALE_REVALIDATE_MS = 30_000;
+const MAX_CONCURRENT_PREFETCH = 2;
 
 const cache = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<CacheEntry>>();
+const prefetchQueue: string[] = [];
+let activePrefetches = 0;
 let originalFetch: typeof window.fetch | null = null;
 let installed = false;
 
@@ -119,11 +122,40 @@ export function invalidateAdminApiCache(pathPrefix?: string) {
   }
 }
 
+function pumpPrefetchQueue() {
+  while (activePrefetches < MAX_CONCURRENT_PREFETCH && prefetchQueue.length > 0) {
+    const nextUrl = prefetchQueue.shift();
+    if (!nextUrl) continue;
+    const cached = cache.get(nextUrl);
+    if (cached && Date.now() - cached.ts < STALE_REVALIDATE_MS) continue;
+    activePrefetches++;
+    void fetchAndStore(nextUrl)
+      .catch(() => {})
+      .finally(() => {
+        activePrefetches = Math.max(0, activePrefetches - 1);
+        pumpPrefetchQueue();
+      });
+  }
+}
+
 export function prefetchAdminApi(apiPath: string) {
   if (typeof window === "undefined" || !isCacheableApiPath(apiPath.split("?")[0])) return;
   const cached = cache.get(apiPath);
   if (cached && Date.now() - cached.ts < STALE_REVALIDATE_MS) return;
-  void fetchAndStore(apiPath).catch(() => {});
+  if (inflight.has(apiPath) || prefetchQueue.includes(apiPath)) return;
+  prefetchQueue.push(apiPath);
+  pumpPrefetchQueue();
+}
+
+export function readAdminCacheJson<T = unknown>(apiPath: string): T | null {
+  if (typeof window === "undefined") return null;
+  const cached = cache.get(apiPath);
+  if (!cached || Date.now() - cached.ts > CACHE_TTL_MS) return null;
+  try {
+    return JSON.parse(cached.text) as T;
+  } catch {
+    return null;
+  }
 }
 
 export function installAdminFetchCache(): () => void {

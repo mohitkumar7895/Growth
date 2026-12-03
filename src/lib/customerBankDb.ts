@@ -13,6 +13,13 @@ import {
 declare global {
   // eslint-disable-next-line no-var
   var cbSchemaPromise: Promise<void> | undefined;
+  // eslint-disable-next-line no-var
+  var cbBootstrapCache:
+    | {
+        data: { dropdowns: Record<string, unknown[]>; projects: Record<string, unknown>[] };
+        expiresAt: number;
+      }
+    | undefined;
 }
 
 async function safeAlterCb(sql: string): Promise<void> {
@@ -52,12 +59,12 @@ export async function ensureCustomerBankSchema(): Promise<void> {
 
   const promise = (async () => {
     try {
-      // Fast-path check for serverless/cold starts: skip 15+ DDL queries when schema v2 is already verified
+      // Fast-path check for serverless/cold starts: skip DDL queries when schema v3 is already verified
       try {
         const [flagRows] = await db.query(
           `SELECT setting_value FROM \`website_settings\` WHERE \`setting_key\` = 'cb_schema_version' LIMIT 1`
         );
-        if ((flagRows as Array<{ setting_value: string }>)[0]?.setting_value === "2") {
+        if ((flagRows as Array<{ setting_value: string }>)[0]?.setting_value === "3") {
           return;
         }
       } catch {
@@ -177,7 +184,8 @@ export async function ensureCustomerBankSchema(): Promise<void> {
         INSERT IGNORE INTO \`customer_bank_id_sequences\` (\`seq_key\`, \`prefix\`, \`current_val\`) VALUES
         ('DEAL', 'GR-DID-', 0),
         ('CUSTOMER', 'GR-CUSID-', 0),
-        ('SUBMISSION', 'GR-SUB-', 0)
+        ('SUBMISSION', 'GR-SUB-', 0),
+        ('SALES_PERSON', 'GR-SPID-', 0)
       `);
 
       await db.query(`
@@ -449,20 +457,164 @@ export async function ensureCustomerBankSchema(): Promise<void> {
         ('cb_data_retention_days', 'customer_bank', '1825', 'string')
       `);
 
-      // Safe additive columns for deal photos & customer photos on existing live databases
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS \`customer_bank_files\` (
+          \`id\` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+          \`file_uuid\` VARCHAR(64) NOT NULL,
+          \`scope\` VARCHAR(40) NOT NULL DEFAULT 'general',
+          \`original_name\` VARCHAR(255) NOT NULL,
+          \`mime_type\` VARCHAR(120) NOT NULL,
+          \`file_type\` ENUM('image','document','video') NOT NULL DEFAULT 'image',
+          \`file_size\` INT UNSIGNED NOT NULL DEFAULT 0,
+          \`file_data\` LONGBLOB NOT NULL,
+          \`created_by\` INT UNSIGNED DEFAULT NULL,
+          \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (\`id\`),
+          UNIQUE KEY \`uq_cb_file_uuid\` (\`file_uuid\`),
+          KEY \`idx_cb_file_scope\` (\`scope\`, \`created_at\`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS \`customer_bank_sales_persons\` (
+          \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          \`sales_person_code\` VARCHAR(40) NOT NULL,
+          \`name\` VARCHAR(180) NOT NULL,
+          \`father_husband_name\` VARCHAR(180) DEFAULT NULL,
+          \`phone_number\` VARCHAR(40) NOT NULL,
+          \`email_id\` VARCHAR(180) DEFAULT NULL,
+          \`gender\` VARCHAR(30) DEFAULT NULL,
+          \`date_of_birth\` DATE DEFAULT NULL,
+          \`pan_masked\` VARCHAR(24) DEFAULT NULL,
+          \`pan_encrypted\` TEXT DEFAULT NULL,
+          \`pan_hash\` VARCHAR(128) DEFAULT NULL,
+          \`aadhaar_last4\` VARCHAR(8) DEFAULT NULL,
+          \`aadhaar_masked\` VARCHAR(32) DEFAULT NULL,
+          \`aadhaar_encrypted\` TEXT DEFAULT NULL,
+          \`aadhaar_hash\` VARCHAR(128) DEFAULT NULL,
+          \`address_line1\` VARCHAR(255) DEFAULT NULL,
+          \`address_line2\` VARCHAR(255) DEFAULT NULL,
+          \`address_line3\` VARCHAR(255) DEFAULT NULL,
+          \`city\` VARCHAR(120) DEFAULT NULL,
+          \`district\` VARCHAR(120) DEFAULT NULL,
+          \`state\` VARCHAR(120) DEFAULT NULL,
+          \`pincode\` VARCHAR(20) DEFAULT NULL,
+          \`complete_address\` TEXT DEFAULT NULL,
+          \`photo_url\` VARCHAR(500) DEFAULT NULL,
+          \`is_active\` TINYINT(1) NOT NULL DEFAULT 1,
+          \`is_archived\` TINYINT(1) NOT NULL DEFAULT 0,
+          \`created_by\` INT UNSIGNED DEFAULT NULL,
+          \`updated_by\` INT UNSIGNED DEFAULT NULL,
+          \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          PRIMARY KEY (\`id\`),
+          UNIQUE KEY \`uq_cb_sp_code\` (\`sales_person_code\`),
+          KEY \`idx_cb_sp_name\` (\`name\`),
+          KEY \`idx_cb_sp_active\` (\`is_active\`, \`is_archived\`),
+          CONSTRAINT \`fk_cb_sp_creator\` FOREIGN KEY (\`created_by\`) REFERENCES \`admins\` (\`id\`) ON DELETE SET NULL,
+          CONSTRAINT \`fk_cb_sp_updater\` FOREIGN KEY (\`updated_by\`) REFERENCES \`admins\` (\`id\`) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      await db.query(`
+        CREATE TABLE IF NOT EXISTS \`customer_bank_deal_sales_persons\` (
+          \`id\` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+          \`deal_id\` INT UNSIGNED NOT NULL,
+          \`sales_person_id\` INT UNSIGNED NOT NULL,
+          \`sort_order\` INT NOT NULL DEFAULT 0,
+          \`created_by\` INT UNSIGNED DEFAULT NULL,
+          \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          PRIMARY KEY (\`id\`),
+          UNIQUE KEY \`uq_cb_deal_sp\` (\`deal_id\`, \`sales_person_id\`),
+          KEY \`idx_cb_dsp_sp\` (\`sales_person_id\`),
+          CONSTRAINT \`fk_cb_dsp_deal\` FOREIGN KEY (\`deal_id\`) REFERENCES \`customer_bank_deals\` (\`id\`) ON DELETE CASCADE,
+          CONSTRAINT \`fk_cb_dsp_sp\` FOREIGN KEY (\`sales_person_id\`) REFERENCES \`customer_bank_sales_persons\` (\`id\`) ON DELETE RESTRICT,
+          CONSTRAINT \`fk_cb_dsp_creator\` FOREIGN KEY (\`created_by\`) REFERENCES \`admins\` (\`id\`) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+
+      // Safe additive columns for deal photos/documents/is_active, customer gender/dob/address/is_active, and standalone profile form links
       const dealCols = await getCols("customer_bank_deals");
       if (!dealCols.has("photo_urls")) {
         await safeAlterCb("ALTER TABLE `customer_bank_deals` ADD COLUMN `photo_urls` LONGTEXT DEFAULT NULL");
       }
+      if (!dealCols.has("document_urls")) {
+        await safeAlterCb("ALTER TABLE `customer_bank_deals` ADD COLUMN `document_urls` LONGTEXT DEFAULT NULL");
+      }
+      if (!dealCols.has("is_active")) {
+        await safeAlterCb("ALTER TABLE `customer_bank_deals` ADD COLUMN `is_active` TINYINT(1) NOT NULL DEFAULT 1");
+      }
+
       const custBankCols = await getCols("customer_bank_customers");
       if (!custBankCols.has("photo_url")) {
         await safeAlterCb("ALTER TABLE `customer_bank_customers` ADD COLUMN `photo_url` VARCHAR(500) DEFAULT NULL");
       }
+      if (!custBankCols.has("gender")) {
+        await safeAlterCb("ALTER TABLE `customer_bank_customers` ADD COLUMN `gender` VARCHAR(30) DEFAULT NULL");
+      }
+      if (!custBankCols.has("date_of_birth")) {
+        await safeAlterCb("ALTER TABLE `customer_bank_customers` ADD COLUMN `date_of_birth` DATE DEFAULT NULL");
+      }
+      if (!custBankCols.has("address_line1")) {
+        await safeAlterCb("ALTER TABLE `customer_bank_customers` ADD COLUMN `address_line1` VARCHAR(255) DEFAULT NULL");
+        await safeAlterCb("ALTER TABLE `customer_bank_customers` ADD COLUMN `address_line2` VARCHAR(255) DEFAULT NULL");
+        await safeAlterCb("ALTER TABLE `customer_bank_customers` ADD COLUMN `address_line3` VARCHAR(255) DEFAULT NULL");
+        await safeAlterCb("ALTER TABLE `customer_bank_customers` ADD COLUMN `city` VARCHAR(120) DEFAULT NULL");
+        await safeAlterCb("ALTER TABLE `customer_bank_customers` ADD COLUMN `district` VARCHAR(120) DEFAULT NULL");
+        await safeAlterCb("ALTER TABLE `customer_bank_customers` ADD COLUMN `state` VARCHAR(120) DEFAULT NULL");
+        await safeAlterCb("ALTER TABLE `customer_bank_customers` ADD COLUMN `pincode` VARCHAR(20) DEFAULT NULL");
+      }
+      if (!custBankCols.has("is_active")) {
+        await safeAlterCb("ALTER TABLE `customer_bank_customers` ADD COLUMN `is_active` TINYINT(1) NOT NULL DEFAULT 1");
+      }
+
+      const linkCols = await getCols("customer_bank_form_links");
+      await safeAlterCb("ALTER TABLE `customer_bank_form_links` MODIFY COLUMN `deal_id` INT UNSIGNED DEFAULT NULL");
+      if (!linkCols.has("target_type")) {
+        await safeAlterCb(
+          "ALTER TABLE `customer_bank_form_links` ADD COLUMN `target_type` ENUM('client','sales_person','deal_client') NOT NULL DEFAULT 'deal_client' AFTER `token_prefix`"
+        );
+      }
+      if (!linkCols.has("customer_id")) {
+        await safeAlterCb("ALTER TABLE `customer_bank_form_links` ADD COLUMN `customer_id` INT UNSIGNED DEFAULT NULL AFTER `deal_id`");
+      }
+      if (!linkCols.has("sales_person_id")) {
+        await safeAlterCb("ALTER TABLE `customer_bank_form_links` ADD COLUMN `sales_person_id` INT UNSIGNED DEFAULT NULL AFTER `customer_id`");
+      }
+
+      const subCols = await getCols("customer_bank_submissions");
+      await safeAlterCb("ALTER TABLE `customer_bank_submissions` MODIFY COLUMN `deal_id` INT UNSIGNED DEFAULT NULL");
+      if (!subCols.has("target_type")) {
+        await safeAlterCb(
+          "ALTER TABLE `customer_bank_submissions` ADD COLUMN `target_type` ENUM('client','sales_person','deal_client') NOT NULL DEFAULT 'deal_client' AFTER `form_link_id`"
+        );
+      }
+      if (!subCols.has("customer_id")) {
+        await safeAlterCb("ALTER TABLE `customer_bank_submissions` ADD COLUMN `customer_id` INT UNSIGNED DEFAULT NULL AFTER `deal_id`");
+      }
+      if (!subCols.has("sales_person_id")) {
+        await safeAlterCb("ALTER TABLE `customer_bank_submissions` ADD COLUMN `sales_person_id` INT UNSIGNED DEFAULT NULL AFTER `customer_id`");
+      }
+      if (!subCols.has("approved_sales_person_id")) {
+        await safeAlterCb("ALTER TABLE `customer_bank_submissions` ADD COLUMN `approved_sales_person_id` INT UNSIGNED DEFAULT NULL AFTER `approved_customer_id`");
+      }
+      if (!subCols.has("gender")) {
+        await safeAlterCb("ALTER TABLE `customer_bank_submissions` ADD COLUMN `gender` VARCHAR(30) DEFAULT NULL AFTER `email_id`");
+        await safeAlterCb("ALTER TABLE `customer_bank_submissions` ADD COLUMN `date_of_birth` DATE DEFAULT NULL AFTER `gender`");
+        await safeAlterCb("ALTER TABLE `customer_bank_submissions` ADD COLUMN `photo_url` VARCHAR(500) DEFAULT NULL AFTER `date_of_birth`");
+        await safeAlterCb("ALTER TABLE `customer_bank_submissions` ADD COLUMN `address_line1` VARCHAR(255) DEFAULT NULL");
+        await safeAlterCb("ALTER TABLE `customer_bank_submissions` ADD COLUMN `address_line2` VARCHAR(255) DEFAULT NULL");
+        await safeAlterCb("ALTER TABLE `customer_bank_submissions` ADD COLUMN `address_line3` VARCHAR(255) DEFAULT NULL");
+        await safeAlterCb("ALTER TABLE `customer_bank_submissions` ADD COLUMN `city` VARCHAR(120) DEFAULT NULL");
+        await safeAlterCb("ALTER TABLE `customer_bank_submissions` ADD COLUMN `district` VARCHAR(120) DEFAULT NULL");
+        await safeAlterCb("ALTER TABLE `customer_bank_submissions` ADD COLUMN `state` VARCHAR(120) DEFAULT NULL");
+        await safeAlterCb("ALTER TABLE `customer_bank_submissions` ADD COLUMN `pincode` VARCHAR(20) DEFAULT NULL");
+      }
 
       await db.query(
         `INSERT INTO \`website_settings\` (\`setting_key\`, \`setting_group\`, \`setting_value\`, \`value_type\`)
-         VALUES ('cb_schema_version', 'customer_bank', '2', 'string')
-         ON DUPLICATE KEY UPDATE \`setting_value\` = '2'`
+         VALUES ('cb_schema_version', 'customer_bank', '3', 'string')
+         ON DUPLICATE KEY UPDATE \`setting_value\` = '3'`
       );
     } catch (err) {
       globalThis.cbSchemaPromise = undefined;
@@ -473,6 +625,32 @@ export async function ensureCustomerBankSchema(): Promise<void> {
 
   globalThis.cbSchemaPromise = promise;
   return promise;
+}
+
+export function formatCompleteAddress(input: {
+  address_line1?: string | null;
+  address_line2?: string | null;
+  address_line3?: string | null;
+  city?: string | null;
+  district?: string | null;
+  state?: string | null;
+  pincode?: string | null;
+  complete_address?: string | null;
+}): string | null {
+  const parts = [
+    input.address_line1?.trim(),
+    input.address_line2?.trim(),
+    input.address_line3?.trim(),
+    input.city?.trim(),
+    input.district?.trim(),
+    input.state?.trim(),
+  ].filter(Boolean) as string[];
+  const pin = input.pincode?.trim();
+  if (parts.length > 0) {
+    return pin ? `${parts.join(", ")} - ${pin}` : parts.join(", ");
+  }
+  const raw = input.complete_address?.trim();
+  return raw || null;
 }
 
 export function normalizeProjectName(name: string): string {
@@ -507,13 +685,15 @@ export function parseSizeParts(raw: string | number | null | undefined, fallback
  */
 export async function allocateSequenceCode(
   conn: mysql.PoolConnection,
-  seqKey: "DEAL" | "CUSTOMER" | "SUBMISSION"
+  seqKey: "DEAL" | "CUSTOMER" | "SUBMISSION" | "SALES_PERSON"
 ): Promise<string> {
   const meta =
     seqKey === "DEAL"
       ? { prefix: "GR-DID-", table: "customer_bank_deals", col: "deal_code", regex: "^GR-DID-[0-9]+$" }
       : seqKey === "CUSTOMER"
       ? { prefix: "GR-CUSID-", table: "customer_bank_customers", col: "customer_code", regex: "^GR-CUSID-[0-9]+$" }
+      : seqKey === "SALES_PERSON"
+      ? { prefix: "GR-SPID-", table: "customer_bank_sales_persons", col: "sales_person_code", regex: "^GR-SPID-[0-9]+$" }
       : { prefix: "GR-SUB-", table: "customer_bank_submissions", col: "reference_code", regex: "^GR-SUB-[0-9]+$" };
 
   await conn.execute(
@@ -693,7 +873,17 @@ export async function getCustomerBankDropdowns(activeOnly = true) {
   return { options: rows, grouped };
 }
 
+const BOOTSTRAP_CACHE_TTL_MS = 60_000;
+
+export function invalidateServerCustomerBankCache(): void {
+  globalThis.cbBootstrapCache = undefined;
+}
+
 export async function getServerCustomerBankBootstrap() {
+  const cached = globalThis.cbBootstrapCache;
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
   await ensureCustomerBankSchema();
   const [dd, projects] = await Promise.all([
     getCustomerBankDropdowns(true),
@@ -706,10 +896,15 @@ export async function getServerCustomerBankBootstrap() {
        ORDER BY p.project_name ASC`
     ),
   ]);
-  return {
+  const data = {
     dropdowns: dd.grouped,
     projects,
   };
+  globalThis.cbBootstrapCache = {
+    data,
+    expiresAt: Date.now() + BOOTSTRAP_CACHE_TTL_MS,
+  };
+  return data;
 }
 
 export function withTransaction<T>(fn: (conn: mysql.PoolConnection) => Promise<T>): Promise<T> {

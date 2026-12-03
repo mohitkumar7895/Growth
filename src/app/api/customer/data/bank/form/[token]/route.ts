@@ -4,6 +4,7 @@ import { sha256Token } from "@/lib/crypto";
 import {
   allocateSequenceCode,
   ensureCustomerBankSchema,
+  formatCompleteAddress,
   logCustomerBankAudit,
   packSensitiveIds,
   withTransaction,
@@ -28,38 +29,50 @@ export async function GET(
     const tokenHash = sha256Token(token);
     const link = await queryOne<{
       id: number;
-      deal_id: number;
+      target_type: string | null;
+      deal_id: number | null;
+      customer_id: number | null;
+      sales_person_id: number | null;
       customer_type: "Buyer" | "Seller";
       require_otp: number;
       collect_pan: number;
       collect_aadhaar: number;
       status: string;
       expires_at: string;
-      deal_code: string;
-      project_name_snapshot: string;
-      unit_number_snapshot: string;
-      complete_property_details: string;
-      property_type: string;
+      deal_code: string | null;
+      project_name_snapshot: string | null;
+      unit_number_snapshot: string | null;
+      complete_property_details: string | null;
+      property_type: string | null;
       property_size_display: string | null;
-      property_size_unit: string;
-      deal_type: string;
+      property_size_unit: string | null;
+      deal_type: string | null;
       deal_date: string | null;
-      deal_status: string;
+      deal_status: string | null;
+      deal_archived: number | null;
+      customer_code: string | null;
+      sales_person_code: string | null;
     }>(
-      `SELECT l.id, l.deal_id, l.customer_type, l.require_otp, l.collect_pan, l.collect_aadhaar,
+      `SELECT l.id, COALESCE(l.target_type, 'deal_client') AS target_type,
+              l.deal_id, l.customer_id, l.sales_person_id,
+              l.customer_type, l.require_otp, l.collect_pan, l.collect_aadhaar,
               l.status, l.expires_at,
               d.deal_code, d.project_name_snapshot, d.unit_number_snapshot,
               d.complete_property_details, d.property_type, d.property_size_display,
               d.property_size_unit, d.deal_type, DATE_FORMAT(d.deal_date, '%Y-%m-%d') AS deal_date,
-              d.deal_status
+              d.deal_status, d.is_archived AS deal_archived,
+              c.customer_code,
+              sp.sales_person_code
        FROM customer_bank_form_links l
-       JOIN customer_bank_deals d ON d.id = l.deal_id
-       WHERE l.token_hash = ? AND d.is_archived = 0
+       LEFT JOIN customer_bank_deals d ON d.id = l.deal_id
+       LEFT JOIN customer_bank_customers c ON c.id = l.customer_id
+       LEFT JOIN customer_bank_sales_persons sp ON sp.id = l.sales_person_id
+       WHERE l.token_hash = ?
        LIMIT 1`,
       [tokenHash]
     );
 
-    if (!link) {
+    if (!link || (link.deal_id && link.deal_archived)) {
       return NextResponse.json(
         { error: "This form link is invalid or no longer exists.", linkStatus: "Invalid" },
         { status: 404 }
@@ -109,28 +122,32 @@ export async function GET(
       );
     }
 
-    // NEVER return other buyers/sellers or internal CRM notes! Only shared read-only deal details.
+    // NEVER return other buyers/sellers or internal CRM notes!
     return NextResponse.json(
       {
         valid: true,
+        targetType: link.target_type || "deal_client",
+        profileCode: link.customer_code || link.sales_person_code || null,
         linkStatus: link.status === "Link Generated" ? "Opened" : link.status,
         expiresAt: link.expires_at,
         customerType: link.customer_type,
         requireOtp: Boolean(link.require_otp),
         collectPan: Boolean(link.collect_pan),
         collectAadhaar: Boolean(link.collect_aadhaar),
-        deal: {
-          dealCode: link.deal_code,
-          projectName: link.project_name_snapshot,
-          unitNumber: link.unit_number_snapshot,
-          completePropertyDetails: link.complete_property_details,
-          propertyType: link.property_type,
-          propertySize: link.property_size_display,
-          propertySizeUnit: link.property_size_unit,
-          dealType: link.deal_type,
-          dealDate: link.deal_date,
-          dealStatus: link.deal_status,
-        },
+        deal: link.deal_id
+          ? {
+              dealCode: link.deal_code,
+              projectName: link.project_name_snapshot,
+              unitNumber: link.unit_number_snapshot,
+              completePropertyDetails: link.complete_property_details,
+              propertyType: link.property_type,
+              propertySize: link.property_size_display,
+              propertySizeUnit: link.property_size_unit,
+              dealType: link.deal_type,
+              dealDate: link.deal_date,
+              dealStatus: link.deal_status,
+            }
+          : null,
       },
       { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
     );
@@ -220,24 +237,42 @@ export async function POST(
       });
 
       const refCode = await allocateSequenceCode(conn, "SUBMISSION");
+      const formattedAddr = formatCompleteAddress(d) || "";
+      const cleanDob = d.date_of_birth && /^\d{4}-\d{2}-\d{2}$/.test(d.date_of_birth) ? d.date_of_birth : null;
 
       const [ins] = await conn.execute(
         `INSERT INTO customer_bank_submissions
-         (reference_code, form_link_id, deal_id, customer_type, customer_name, father_husband_name,
-          phone_number, email_id, complete_address, pan_masked, pan_encrypted, pan_hash,
+         (reference_code, form_link_id, target_type, deal_id, customer_id, sales_person_id,
+          customer_type, customer_name, father_husband_name,
+          phone_number, email_id, gender, date_of_birth, photo_url,
+          address_line1, address_line2, address_line3, city, district, state, pincode,
+          complete_address, pan_masked, pan_encrypted, pan_hash,
           aadhaar_last4, aadhaar_masked, aadhaar_encrypted, aadhaar_hash,
           otp_verified, consent_given, submission_ip, review_status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'Submitted')`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'Submitted')`,
         [
           refCode,
           Number(link.id),
-          Number(link.deal_id),
-          String(link.customer_type),
+          String(link.target_type || "deal_client"),
+          link.deal_id ? Number(link.deal_id) : null,
+          link.customer_id ? Number(link.customer_id) : null,
+          link.sales_person_id ? Number(link.sales_person_id) : null,
+          String(link.customer_type || "Buyer"),
           d.customer_name.trim(),
-          d.father_husband_name.trim(),
+          d.father_husband_name?.trim() || null,
           d.phone_number.trim(),
-          d.email_id?.trim() || null,
-          d.complete_address.trim(),
+          d.email_id.trim(),
+          d.gender?.trim() || null,
+          cleanDob,
+          d.photo_url?.trim() || null,
+          d.address_line1?.trim() || null,
+          d.address_line2?.trim() || null,
+          d.address_line3?.trim() || null,
+          d.city?.trim() || null,
+          d.district?.trim() || null,
+          d.state?.trim() || null,
+          d.pincode?.trim() || null,
+          formattedAddr,
           packed.pan_masked,
           packed.pan_encrypted,
           packed.pan_hash,

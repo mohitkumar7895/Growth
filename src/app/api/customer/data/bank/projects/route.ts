@@ -3,6 +3,7 @@ import { query, execute } from "@/lib/db";
 import { requireCustomerBankUser } from "@/lib/auth";
 import {
   ensureCustomerBankSchema,
+  invalidateServerCustomerBankCache,
   logCustomerBankAudit,
   normalizeProjectName,
 } from "@/lib/customerBankDb";
@@ -101,6 +102,7 @@ export async function POST(req: NextRequest) {
       ipAddress: getClientIp(req),
     });
 
+    invalidateServerCustomerBankCache();
     return NextResponse.json({ success: true, id: res.insertId }, { status: 201 });
   } catch (err) {
     return apiError(err, "Failed to create project");
@@ -157,6 +159,7 @@ export async function PUT(req: NextRequest) {
       ipAddress: getClientIp(req),
     });
 
+    invalidateServerCustomerBankCache();
     return NextResponse.json({ success: true });
   } catch (err) {
     return apiError(err, "Failed to update project");
@@ -217,6 +220,7 @@ export async function DELETE(req: NextRequest) {
       ipAddress: getClientIp(req),
     });
 
+    invalidateServerCustomerBankCache();
     return NextResponse.json({ success: true });
   } catch (err) {
     return apiError(err, "Failed to delete project");
