@@ -7,9 +7,13 @@ import {
   ensureCustomerBankSchema,
   formatCompleteAddress,
   logCustomerBankAudit,
+  normalizeEmailLower,
   packSensitiveIds,
+  toIsoDateString,
+  toUpperTrimmed,
   withTransaction,
 } from "@/lib/customerBankDb";
+import { sendSubmissionDecisionEmail } from "@/lib/mailer";
 import { apiError, getClientIp } from "@/lib/security";
 
 export const runtime = "nodejs";
@@ -69,20 +73,20 @@ export async function GET(req: NextRequest) {
     }
     const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
 
-    const submissions = await query(
+    const rawSubmissions = await query<Record<string, unknown>>(
       `SELECT s.id, s.reference_code, s.form_link_id,
               COALESCE(s.target_type, 'deal_client') AS target_type,
               s.deal_id, s.customer_id, s.sales_person_id, s.customer_type,
               s.customer_name, s.father_husband_name, s.phone_number, s.email_id,
-              s.gender, DATE_FORMAT(s.date_of_birth, '%Y-%m-%d') AS date_of_birth,
+              s.gender, DATE_FORMAT(NULLIF(s.date_of_birth, '0000-00-00'), '%Y-%m-%d') AS date_of_birth,
               s.photo_url, s.address_line1, s.address_line2, s.address_line3,
               s.city, s.district, s.state, s.pincode,
-              s.complete_address, s.pan_masked, s.aadhaar_masked, s.aadhaar_last4,
+              s.complete_address, s.pan_masked, s.pan_encrypted, s.aadhaar_masked, s.aadhaar_encrypted, s.aadhaar_last4,
               s.otp_verified, s.consent_given, s.review_status, s.review_notes,
               s.approved_customer_id, s.approved_sales_person_id, s.created_at,
               d.deal_code, d.project_name_snapshot AS project_name,
               d.unit_number_snapshot AS unit_number, d.complete_property_details,
-              d.deal_type, DATE_FORMAT(d.deal_date, '%Y-%m-%d') AS deal_date, d.deal_status,
+              d.deal_type, DATE_FORMAT(NULLIF(d.deal_date, '0000-00-00'), '%Y-%m-%d') AS deal_date, d.deal_status,
               c.customer_code,
               sp.sales_person_code
        FROM customer_bank_submissions s
@@ -94,6 +98,22 @@ export async function GET(req: NextRequest) {
        LIMIT 150`,
       params
     );
+
+    const submissions = rawSubmissions.map((r) => {
+      const { pan_encrypted, aadhaar_encrypted, ...rest } = r;
+      const panFull = decryptSensitiveText(pan_encrypted as string | null) || (r.pan_masked as string | null) || null;
+      const aadhaarFull =
+        decryptSensitiveText(aadhaar_encrypted as string | null) ||
+        (r.aadhaar_masked as string | null) ||
+        (r.aadhaar_last4 ? `XXXX XXXX ${String(r.aadhaar_last4)}` : null);
+      return {
+        ...rest,
+        pan: panFull,
+        aadhaar: aadhaarFull,
+        pan_masked: panFull,
+        aadhaar_masked: aadhaarFull,
+      };
+    });
 
     return NextResponse.json(
       { submissions },
@@ -118,11 +138,18 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "Submission ID is required" }, { status: 400 });
     }
 
+    const buildWhatsappUrl = (rawPhone: string | null | undefined, text: string) => {
+      const digits = String(rawPhone || "").replace(/\D/g, "");
+      if (digits.length < 10) return null;
+      const waDigits = digits.length === 10 ? `91${digits}` : digits;
+      return `https://wa.me/${waDigits}?text=${encodeURIComponent(text)}`;
+    };
+
     if (action === "markUnderReview" || action === "reject") {
       const nextReviewStatus = action === "reject" ? "Rejected" : "Under Review";
       const sub = await withTransaction(async (conn) => {
         const [rows] = await conn.execute(
-          `SELECT id, reference_code, form_link_id, review_status
+          `SELECT id, reference_code, form_link_id, target_type, customer_name, phone_number, email_id, review_status
            FROM customer_bank_submissions WHERE id = ? FOR UPDATE`,
           [id]
         );
@@ -156,6 +183,42 @@ export async function PUT(req: NextRequest) {
         ipAddress: ip,
       });
 
+      if (action === "reject") {
+        const custName = String(sub.customer_name || "");
+        const refCode = String(sub.reference_code || "");
+        const reason = String(body.review_notes || "").trim();
+        const profileLabel =
+          sub.target_type === "sales_person" ? "Sales Person" : "Client KYC";
+        const notificationMessage = `Hello ${custName}, your ${profileLabel} registration (${refCode}) with Growth Realtech was rejected.${
+          reason ? ` Reason: ${reason}.` : ""
+        } Please contact Growth Realtech (+91 82875 69844) or request a fresh KYC link.`;
+        const whatsappUrl = buildWhatsappUrl(sub.phone_number as string | null, notificationMessage);
+        const emailId = sub.email_id ? String(sub.email_id).trim() : null;
+        let emailSent = false;
+        if (emailId) {
+          const resEmail = await sendSubmissionDecisionEmail({
+            to: emailId,
+            name: custName,
+            referenceCode: refCode,
+            status: "Rejected",
+            profileLabel,
+            reviewNotes: reason || null,
+          });
+          emailSent = resEmail.delivered;
+        }
+        return NextResponse.json({
+          success: true,
+          status: "Rejected",
+          referenceCode: refCode,
+          customerName: custName,
+          phoneNumber: sub.phone_number || null,
+          emailId,
+          emailSent,
+          notificationMessage,
+          whatsappUrl,
+        });
+      }
+
       return NextResponse.json({ success: true });
     }
 
@@ -175,28 +238,22 @@ export async function PUT(req: NextRequest) {
         }
 
         const targetType = String(sub.target_type || "deal_client");
-        const name = String(body.customer_name || sub.customer_name).trim();
-        const father = (body.father_husband_name ?? sub.father_husband_name)
-          ? String(body.father_husband_name ?? sub.father_husband_name).trim()
-          : null;
+        const name = toUpperTrimmed(body.customer_name ?? sub.customer_name) || "";
+        const father = toUpperTrimmed(body.father_husband_name ?? sub.father_husband_name);
         const phone = String(body.phone_number || sub.phone_number).trim();
-        const email = (body.email_id ?? sub.email_id)
-          ? String(body.email_id ?? sub.email_id).trim()
-          : null;
+        const email = normalizeEmailLower(body.email_id ?? sub.email_id);
         const gender = (body.gender ?? sub.gender) ? String(body.gender ?? sub.gender).trim() : null;
-        const dob = (body.date_of_birth ?? sub.date_of_birth)
-          ? String(body.date_of_birth ?? sub.date_of_birth).slice(0, 10)
-          : null;
+        const dob = toIsoDateString(body.date_of_birth ?? sub.date_of_birth);
         const photoUrl = (body.photo_url ?? sub.photo_url) ? String(body.photo_url ?? sub.photo_url).trim() : null;
         const addrObj = {
-          address_line1: (sub.address_line1 as string | null) || null,
-          address_line2: (sub.address_line2 as string | null) || null,
-          address_line3: (sub.address_line3 as string | null) || null,
-          city: (sub.city as string | null) || null,
-          district: (sub.district as string | null) || null,
-          state: (sub.state as string | null) || null,
-          pincode: (sub.pincode as string | null) || null,
-          complete_address: String(body.complete_address || sub.complete_address || "").trim(),
+          address_line1: toUpperTrimmed(body.address_line1 ?? sub.address_line1),
+          address_line2: toUpperTrimmed(body.address_line2 ?? sub.address_line2),
+          address_line3: toUpperTrimmed(body.address_line3 ?? sub.address_line3),
+          city: toUpperTrimmed(body.city ?? sub.city),
+          district: toUpperTrimmed(body.district ?? sub.district),
+          state: toUpperTrimmed(body.state ?? sub.state),
+          pincode: toUpperTrimmed(body.pincode ?? sub.pincode),
+          complete_address: toUpperTrimmed(body.complete_address ?? sub.complete_address) || "",
         };
         const address = formatCompleteAddress(addrObj) || addrObj.complete_address;
         const customerType = body.customer_type === "Seller" || body.customer_type === "Buyer"
@@ -353,6 +410,12 @@ export async function PUT(req: NextRequest) {
           salesPersonId,
           salesPersonCode,
           dealId: sub.deal_id ? Number(sub.deal_id) : null,
+          targetType,
+          customerName: name,
+          phoneNumber: phone,
+          emailId: email,
+          dateOfBirth: dob,
+          reviewNotes: body.review_notes ? String(body.review_notes).trim() : null,
         };
       });
 
@@ -367,7 +430,34 @@ export async function PUT(req: NextRequest) {
         ipAddress: ip,
       });
 
-      return NextResponse.json({ success: true, ...approved });
+      const profileLabel =
+        approved.targetType === "sales_person" ? "Sales Person" : "Client KYC";
+      const notificationMessage = `Hello ${approved.customerName}, your ${profileLabel} registration (${approved.reference_code}) with Growth Realtech has been verified and APPROVED. Your Profile Code is ${approved.customerCode}.${
+        approved.reviewNotes ? ` Note: ${approved.reviewNotes}` : ""
+      }`;
+      const whatsappUrl = buildWhatsappUrl(approved.phoneNumber, notificationMessage);
+      let emailSent = false;
+      if (approved.emailId) {
+        const resEmail = await sendSubmissionDecisionEmail({
+          to: approved.emailId,
+          name: approved.customerName,
+          referenceCode: approved.reference_code,
+          status: "Approved",
+          profileLabel,
+          generatedCode: approved.customerCode,
+          reviewNotes: approved.reviewNotes,
+        });
+        emailSent = resEmail.delivered;
+      }
+
+      return NextResponse.json({
+        success: true,
+        ...approved,
+        status: "Approved",
+        emailSent,
+        notificationMessage,
+        whatsappUrl,
+      });
     }
 
     return NextResponse.json({ error: "Invalid review action" }, { status: 400 });

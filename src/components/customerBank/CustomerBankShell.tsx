@@ -56,6 +56,7 @@ const NAV_LINKS: NavLink[] = [
   { label: "Create Deal", href: "/customer/data/bank/add", apiUrls: ["/api/customer/data/bank/dropdowns", "/api/customer/data/bank/projects?activeOnly=1", "/api/customer/data/bank/profiles/sales-persons?activeOnly=1"], icon: FilePlus2, permission: "customer_bank.create", section: "Deals" },
   { label: "Deal Register", href: "/customer/data/bank/deals", apiUrls: ["/api/customer/data/bank/deals"], icon: BriefcaseBusiness, permission: "customer_bank.view", section: "Display & Modify" },
   { label: "Client Register", href: "/customer/data/bank/client-register", apiUrls: ["/api/customer/data/bank/profiles/clients"], icon: ClipboardList, permission: "customer_bank.view", section: "Display & Modify" },
+  { label: "Property & Unit Register", href: "/customer/data/bank/projects?view=register", apiUrls: ["/api/customer/data/bank/projects"], icon: Building2, permission: "customer_bank.view", section: "Display & Modify" },
   { label: "Client Data Bank", href: "/customer/data/bank/customers", apiUrls: ["/api/customer/data/bank/customers?page=1&pageSize=25&sortBy=deal_code&sortDir=desc"], icon: Users, permission: "customer_bank.view", section: "Display & Modify" },
   { label: "Delete / Mark Inactive", href: "/customer/data/bank/manage", apiUrls: ["/api/customer/data/bank/projects", "/api/customer/data/bank/profiles/clients", "/api/customer/data/bank/deals", "/api/customer/data/bank/profiles/sales-persons"], icon: Trash2, permission: "customer_bank.archive", section: "Governance" },
   { label: "Generated Client Form Links", href: "/customer/data/bank/links", apiUrls: ["/api/customer/data/bank/links", "/api/customer/data/bank/submissions"], icon: Link2, permission: "customer_bank.links.manage", section: "Governance", newWindow: true },
@@ -316,12 +317,15 @@ function InnerShell({
           const Icon = item.icon;
           const prevSection = idx > 0 ? visibleLinks[idx - 1].section : undefined;
           const showHeading = item.section && item.section !== prevSection && item.section !== "Core";
+          const baseHref = item.href.split("?")[0];
           const active =
             item.href === "/customer/data/bank"
               ? pathname === "/customer/data/bank"
-              : pathname.startsWith(item.href);
+              : item.href.includes("?view=register")
+              ? false
+              : pathname === baseHref || (pathname.startsWith(baseHref + "/") && !pathname.startsWith("/customer/data/bank/profiles/sales-persons/"));
           return (
-            <div key={item.href}>
+            <div key={`${item.section}-${item.href}`}>
               {showHeading && (
                 <p className="mb-1 mt-3 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#C6A66C]/85">
                   {item.section}
@@ -392,16 +396,18 @@ function InnerShell({
   );
 
   const pageTitle =
-    visibleLinks.find((l) =>
-      l.href === "/customer/data/bank"
-        ? pathname === "/customer/data/bank"
-        : pathname.startsWith(l.href)
-    )?.label ||
-    (pathname.includes("/view/")
+    (pathname.startsWith("/customer/data/bank/profiles/sales-persons/") &&
+      pathname !== "/customer/data/bank/profiles/sales-persons"
+      ? "Sales Person 360 View"
+      : pathname.includes("/view/")
       ? "Customer 360 View"
       : pathname.includes("/edit/")
       ? "Edit Customer Details"
-      : "Customer Data Bank");
+      : visibleLinks.find((l) =>
+          l.href === "/customer/data/bank"
+            ? pathname === "/customer/data/bank"
+            : pathname.startsWith(l.href.split("?")[0])
+        )?.label) || "Customer Data Bank";
 
   return (
     <div className="flex min-h-screen bg-[#F3F5F0]">

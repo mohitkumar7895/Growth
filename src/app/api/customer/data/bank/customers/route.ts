@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query, queryOne, execute } from "@/lib/db";
 import { requireCustomerBankUser } from "@/lib/auth";
+import { decryptSensitiveText } from "@/lib/crypto";
 import { ensureCustomerBankSchema, logCustomerBankAudit } from "@/lib/customerBankDb";
 import { apiError, getClientIp } from "@/lib/security";
 
@@ -40,10 +41,10 @@ export async function GET(req: NextRequest) {
         const t = `%${q}%`;
         params.push(t, t, t);
       }
-      const customers = await query(
+      const rawCustomers = await query<Record<string, unknown>>(
         `SELECT id, customer_code, customer_name, father_husband_name, gender,
-                DATE_FORMAT(date_of_birth, '%Y-%m-%d') AS date_of_birth,
-                pan_masked, aadhaar_masked, aadhaar_last4, complete_address,
+                DATE_FORMAT(NULLIF(date_of_birth, '0000-00-00'), '%Y-%m-%d') AS date_of_birth,
+                pan_masked, pan_encrypted, aadhaar_masked, aadhaar_encrypted, aadhaar_last4, complete_address,
                 address_line1, address_line2, address_line3, city, district, state, pincode,
                 phone_number, email_id, photo_url
          FROM customer_bank_customers
@@ -52,6 +53,19 @@ export async function GET(req: NextRequest) {
          LIMIT 25`,
         params
       );
+      const customers = rawCustomers.map((r) => {
+        const { pan_encrypted, aadhaar_encrypted, ...rest } = r;
+        const panFull = decryptSensitiveText(pan_encrypted as string | null) || (r.pan_masked as string | null) || null;
+        const aadhaarFull =
+          decryptSensitiveText(aadhaar_encrypted as string | null) ||
+          (r.aadhaar_masked as string | null) ||
+          (r.aadhaar_last4 ? `XXXX XXXX ${String(r.aadhaar_last4)}` : null);
+        return {
+          ...rest,
+          pan_masked: panFull,
+          aadhaar_masked: aadhaarFull,
+        };
+      });
       return NextResponse.json({ customers }, { headers: { "Cache-Control": "no-store" } });
     }
 
@@ -169,7 +183,7 @@ export async function GET(req: NextRequest) {
     const total = Number(countRow?.total || 0);
     const offset = (page - 1) * pageSize;
 
-    const rows = await query(
+    const rawRows = await query<Record<string, unknown>>(
       `SELECT dc.id AS deal_customer_id,
               d.id AS deal_id,
               d.deal_code,
@@ -178,9 +192,11 @@ export async function GET(req: NextRequest) {
               c.customer_name,
               c.father_husband_name,
               c.gender,
-              DATE_FORMAT(c.date_of_birth, '%Y-%m-%d') AS date_of_birth,
+              DATE_FORMAT(NULLIF(c.date_of_birth, '0000-00-00'), '%Y-%m-%d') AS date_of_birth,
               c.pan_masked,
+              c.pan_encrypted,
               c.aadhaar_masked,
+              c.aadhaar_encrypted,
               c.aadhaar_last4,
               c.complete_address,
               c.phone_number,
@@ -197,7 +213,7 @@ export async function GET(req: NextRequest) {
               d.property_size_display AS property_size,
               d.property_size_numeric,
               d.property_size_unit,
-              DATE_FORMAT(d.deal_date, '%Y-%m-%d') AS deal_date,
+              DATE_FORMAT(NULLIF(d.deal_date, '0000-00-00'), '%Y-%m-%d') AS deal_date,
               d.deal_status,
               (SELECT GROUP_CONCAT(CONCAT(sp.sales_person_code, ' · ', sp.name) ORDER BY dsp.sort_order ASC, dsp.id ASC SEPARATOR ', ')
                FROM customer_bank_deal_sales_persons dsp
@@ -214,6 +230,20 @@ export async function GET(req: NextRequest) {
        LIMIT ${pageSize} OFFSET ${offset}`,
       params
     );
+
+    const rows = rawRows.map((r) => {
+      const { pan_encrypted, aadhaar_encrypted, ...rest } = r;
+      const panFull = decryptSensitiveText(pan_encrypted as string | null) || (r.pan_masked as string | null) || null;
+      const aadhaarFull =
+        decryptSensitiveText(aadhaar_encrypted as string | null) ||
+        (r.aadhaar_masked as string | null) ||
+        (r.aadhaar_last4 ? `XXXX XXXX ${String(r.aadhaar_last4)}` : null);
+      return {
+        ...rest,
+        pan_masked: panFull,
+        aadhaar_masked: aadhaarFull,
+      };
+    });
 
     return NextResponse.json(
       {

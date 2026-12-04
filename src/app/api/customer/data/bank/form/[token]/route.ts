@@ -6,7 +6,10 @@ import {
   ensureCustomerBankSchema,
   formatCompleteAddress,
   logCustomerBankAudit,
+  normalizeEmailLower,
   packSensitiveIds,
+  toIsoDateString,
+  toUpperTrimmed,
   withTransaction,
 } from "@/lib/customerBankDb";
 import { cbClientFormSubmitSchema } from "@/lib/customerBankValidations";
@@ -232,13 +235,33 @@ export async function POST(
       }
 
       const packed = packSensitiveIds({
-        pan: Number(link.collect_pan) === 1 ? d.pan_number || null : null,
-        aadhaar: Number(link.collect_aadhaar) === 1 ? d.aadhaar_number || null : null,
+        pan: toUpperTrimmed(d.pan_number),
+        aadhaar: d.aadhaar_number?.trim() || null,
       });
 
       const refCode = await allocateSequenceCode(conn, "SUBMISSION");
-      const formattedAddr = formatCompleteAddress(d) || "";
-      const cleanDob = d.date_of_birth && /^\d{4}-\d{2}-\d{2}$/.test(d.date_of_birth) ? d.date_of_birth : null;
+      const upperName = toUpperTrimmed(d.customer_name) || "";
+      const upperFather = toUpperTrimmed(d.father_husband_name);
+      const lowerEmail = normalizeEmailLower(d.email_id) || "";
+      const upperAddr1 = toUpperTrimmed(d.address_line1);
+      const upperAddr2 = toUpperTrimmed(d.address_line2);
+      const upperAddr3 = toUpperTrimmed(d.address_line3);
+      const upperCity = toUpperTrimmed(d.city);
+      const upperDistrict = toUpperTrimmed(d.district);
+      const upperState = toUpperTrimmed(d.state);
+      const upperPin = toUpperTrimmed(d.pincode);
+      const formattedAddr =
+        formatCompleteAddress({
+          address_line1: upperAddr1,
+          address_line2: upperAddr2,
+          address_line3: upperAddr3,
+          city: upperCity,
+          district: upperDistrict,
+          state: upperState,
+          pincode: upperPin,
+          complete_address: d.complete_address,
+        }) || "";
+      const cleanDob = toIsoDateString(d.date_of_birth);
 
       const [ins] = await conn.execute(
         `INSERT INTO customer_bank_submissions
@@ -258,20 +281,20 @@ export async function POST(
           link.customer_id ? Number(link.customer_id) : null,
           link.sales_person_id ? Number(link.sales_person_id) : null,
           String(link.customer_type || "Buyer"),
-          d.customer_name.trim(),
-          d.father_husband_name?.trim() || null,
+          upperName,
+          upperFather,
           d.phone_number.trim(),
-          d.email_id.trim(),
+          lowerEmail,
           d.gender?.trim() || null,
           cleanDob,
           d.photo_url?.trim() || null,
-          d.address_line1?.trim() || null,
-          d.address_line2?.trim() || null,
-          d.address_line3?.trim() || null,
-          d.city?.trim() || null,
-          d.district?.trim() || null,
-          d.state?.trim() || null,
-          d.pincode?.trim() || null,
+          upperAddr1,
+          upperAddr2,
+          upperAddr3,
+          upperCity,
+          upperDistrict,
+          upperState,
+          upperPin,
           formattedAddr,
           packed.pan_masked,
           packed.pan_encrypted,

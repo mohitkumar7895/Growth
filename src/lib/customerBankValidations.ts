@@ -27,6 +27,30 @@ export const cbPropertySchema = z.object({
   is_active: z.coerce.number().int().min(0).max(1).default(1),
 });
 
+export function validateRequiredPan(pan: string | null | undefined, allowMaskedLegacy = false): string | null {
+  if (!pan || !pan.trim()) {
+    return "PAN Number is required (10 characters, e.g., ABCDE1234F)";
+  }
+  if (allowMaskedLegacy && isMaskedPlaceholder(pan)) return null;
+  const norm = normalizePan(pan);
+  if (!norm || !isValidPan(norm)) {
+    return "PAN number must follow valid 10-character format (e.g., ABCDE1234F)";
+  }
+  return null;
+}
+
+export function validateRequiredAadhaar(aadhaar: string | null | undefined, allowMaskedLegacy = false): string | null {
+  if (!aadhaar || !aadhaar.trim()) {
+    return "12-digit Aadhaar Number is required";
+  }
+  if (allowMaskedLegacy && isMaskedPlaceholder(aadhaar)) return null;
+  const digits = aadhaar.replace(/\D/g, "");
+  if (digits.length !== 12) {
+    return "Aadhaar Number must be exact 12 digits";
+  }
+  return null;
+}
+
 export function validateOptionalPan(pan: string | null | undefined): string | null {
   if (!pan || !pan.trim() || isMaskedPlaceholder(pan)) return null;
   const norm = normalizePan(pan);
@@ -61,11 +85,11 @@ export const cbProfileSchema = z
   .object({
     id: z.coerce.number().int().nonnegative().optional(),
     name: z.string().trim().min(2, "Full Name is required").max(180),
-    father_husband_name: z.string().trim().max(180).optional().nullable(),
+    father_husband_name: z.string().trim().min(2, "Father / Husband Name is required").max(180),
     phone_number: z
       .string()
       .trim()
-      .min(8, "Valid phone number is required")
+      .min(10, "Valid 10-digit phone number is required")
       .max(40)
       .regex(/^[+\d\s\-()]+$/, "Phone number contains invalid characters"),
     email_id: z.string().trim().email("Valid Email ID is required").max(180),
@@ -75,25 +99,31 @@ export const cbProfileSchema = z
       .trim()
       .regex(/^\d{4}-\d{2}-\d{2}$/, "Valid Date of Birth is required"),
     pan_number: z.string().trim().min(10, "Valid PAN Number is required").max(24),
-    aadhaar_number: z.string().trim().max(32).optional().nullable(),
+    aadhaar_number: z.string().trim().min(12, "Valid 12-digit Aadhaar Number is required").max(32),
     photo_url: z.string().trim().max(500).optional().nullable(),
     complete_address: z.string().trim().max(1500).optional().nullable(),
     ...structuredAddressFields,
     is_active: z.coerce.number().int().min(0).max(1).default(1),
   })
   .superRefine((val, ctx) => {
-    if (!isMaskedPlaceholder(val.pan_number)) {
-      const panErr = validateOptionalPan(val.pan_number);
-      if (panErr) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: panErr, path: ["pan_number"] });
-      }
+    const panErr = validateRequiredPan(val.pan_number, true);
+    if (panErr) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: panErr, path: ["pan_number"] });
     }
-    const aadhaarErr = validateOptionalAadhaar(val.aadhaar_number);
+    const aadhaarErr = validateRequiredAadhaar(val.aadhaar_number, true);
     if (aadhaarErr) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: aadhaarErr,
         path: ["aadhaar_number"],
+      });
+    }
+    const localDigits = val.phone_number.replace(/\D/g, "");
+    if (localDigits.length < 10) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Phone number must include 10 digits",
+        path: ["phone_number"],
       });
     }
     const hasStructLine = Boolean(val.address_line1?.trim() && val.city?.trim() && val.state?.trim() && val.pincode?.trim());
@@ -285,11 +315,11 @@ export const cbFormLinkCreateSchema = z
 export const cbClientFormSubmitSchema = z
   .object({
     customer_name: z.string().trim().min(2, "Please enter full name").max(180),
-    father_husband_name: z.string().trim().max(180).optional().nullable(),
+    father_husband_name: z.string().trim().min(2, "Please enter Father / Husband Name").max(180),
     phone_number: z
       .string()
       .trim()
-      .min(8, "Please enter a valid mobile number")
+      .min(10, "Please enter a valid 10-digit mobile number")
       .max(40)
       .regex(/^[+\d\s\-()]+$/, "Phone number contains invalid characters"),
     email_id: z.string().trim().email("Please enter a valid email ID"),
@@ -298,22 +328,30 @@ export const cbClientFormSubmitSchema = z
     photo_url: z.string().trim().max(500).optional().nullable(),
     complete_address: z.string().trim().max(1500).optional().nullable(),
     ...structuredAddressFields,
-    pan_number: z.string().trim().max(24).optional().nullable(),
-    aadhaar_number: z.string().trim().max(32).optional().nullable(),
+    pan_number: z.string().trim().min(10, "PAN Number is required (10 characters)").max(24),
+    aadhaar_number: z.string().trim().min(12, "12-digit Aadhaar Number is required").max(32),
     consent_given: z.boolean().refine((v) => v === true, "Consent is required to submit"),
     otp_verification_token: z.string().trim().max(160).optional().nullable(),
   })
   .superRefine((val, ctx) => {
-    const panErr = validateOptionalPan(val.pan_number);
+    const panErr = validateRequiredPan(val.pan_number, false);
     if (panErr) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: panErr, path: ["pan_number"] });
     }
-    const aadhaarErr = validateOptionalAadhaar(val.aadhaar_number);
+    const aadhaarErr = validateRequiredAadhaar(val.aadhaar_number, false);
     if (aadhaarErr) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: aadhaarErr,
         path: ["aadhaar_number"],
+      });
+    }
+    const localDigits = val.phone_number.replace(/\D/g, "");
+    if (localDigits.length < 10) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Mobile number must include 10 digits",
+        path: ["phone_number"],
       });
     }
     const hasStruct = Boolean(val.address_line1?.trim() && val.city?.trim() && val.state?.trim() && val.pincode?.trim());

@@ -627,6 +627,42 @@ export async function ensureCustomerBankSchema(): Promise<void> {
   return promise;
 }
 
+export function toIsoDateString(val: unknown): string | null {
+  if (val === null || val === undefined) return null;
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return null;
+    const yyyy = val.getFullYear();
+    if (yyyy < 1900) return null;
+    const mm = String(val.getMonth() + 1).padStart(2, "0");
+    const dd = String(val.getDate()).padStart(2, "0");
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  const s = String(val).trim();
+  if (!s || s === "0000-00-00" || s.startsWith("0000-00-00")) return null;
+  const isoMatch = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoMatch) return isoMatch[1];
+  const parsed = new Date(s);
+  if (!Number.isNaN(parsed.getTime()) && parsed.getFullYear() >= 1900) {
+    const yyyy = parsed.getFullYear();
+    const mm = String(parsed.getMonth() + 1).padStart(2, "0");
+    const dd = String(parsed.getDate()).padStart(2, "0");
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  return null;
+}
+
+export function toUpperTrimmed(val: unknown): string | null {
+  if (val === null || val === undefined) return null;
+  const s = String(val).trim().replace(/\s+/g, " ").toUpperCase();
+  return s || null;
+}
+
+export function normalizeEmailLower(val: unknown): string | null {
+  if (val === null || val === undefined) return null;
+  const s = String(val).trim().toLowerCase();
+  return s || null;
+}
+
 export function formatCompleteAddress(input: {
   address_line1?: string | null;
   address_line2?: string | null;
@@ -638,18 +674,18 @@ export function formatCompleteAddress(input: {
   complete_address?: string | null;
 }): string | null {
   const parts = [
-    input.address_line1?.trim(),
-    input.address_line2?.trim(),
-    input.address_line3?.trim(),
-    input.city?.trim(),
-    input.district?.trim(),
-    input.state?.trim(),
+    toUpperTrimmed(input.address_line1),
+    toUpperTrimmed(input.address_line2),
+    toUpperTrimmed(input.address_line3),
+    toUpperTrimmed(input.city),
+    toUpperTrimmed(input.district),
+    toUpperTrimmed(input.state),
   ].filter(Boolean) as string[];
-  const pin = input.pincode?.trim();
+  const pin = toUpperTrimmed(input.pincode);
   if (parts.length > 0) {
     return pin ? `${parts.join(", ")} - ${pin}` : parts.join(", ");
   }
-  const raw = input.complete_address?.trim();
+  const raw = toUpperTrimmed(input.complete_address);
   return raw || null;
 }
 

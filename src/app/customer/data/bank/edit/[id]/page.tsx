@@ -3,8 +3,17 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Save, Loader2, ShieldAlert, Camera, Trash2, User } from "lucide-react";
+import { ArrowLeft, Save, Loader2, Camera, Trash2, User } from "lucide-react";
 import { useCustomerDataBank } from "@/context/CustomerDataBankContext";
+import {
+  COUNTRY_CODES,
+  INDIA_CITIES_SUGGESTIONS,
+  INDIA_STATES_LIST,
+  INDIA_STATE_DISTRICTS,
+  joinPhoneParts,
+  lookupIndianPincode,
+  splitPhoneParts,
+} from "@/lib/indiaLocations";
 
 export default function CustomerDataBankEditPage() {
   const params = useParams<{ id: string }>();
@@ -15,6 +24,8 @@ export default function CustomerDataBankEditPage() {
   const [saving, setSaving] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [customerCode, setCustomerCode] = useState("");
+  const [countryCode, setCountryCode] = useState("+91");
+  const [localPhone, setLocalPhone] = useState("");
   const [form, setForm] = useState({
     customer_name: "",
     father_husband_name: "",
@@ -52,23 +63,26 @@ export default function CustomerDataBankEditPage() {
         if (!d?.customer) return;
         const c = d.customer;
         setCustomerCode(c.customer_code);
+        const ph = splitPhoneParts(c.phone_number);
+        setCountryCode(ph.countryCode);
+        setLocalPhone(ph.localPhone);
         setForm({
-          customer_name: c.customer_name || "",
-          father_husband_name: c.father_husband_name || "",
+          customer_name: (c.customer_name || "").toUpperCase(),
+          father_husband_name: (c.father_husband_name || "").toUpperCase(),
           phone_number: c.phone_number || "",
           email_id: c.email_id || "",
           gender: c.gender || "Male",
           date_of_birth: c.date_of_birth ? String(c.date_of_birth).slice(0, 10) : "",
-          pan_number: c.pan_masked || "",
+          pan_number: (c.pan_masked || "").toUpperCase(),
           aadhaar_number: c.aadhaar_masked || "",
-          address_line1: c.address_line1 || "",
-          address_line2: c.address_line2 || "",
-          address_line3: c.address_line3 || "",
-          city: c.city || "",
-          district: c.district || "",
-          state: c.state || "",
-          pincode: c.pincode || "",
-          complete_address: c.complete_address || "",
+          address_line1: (c.address_line1 || "").toUpperCase(),
+          address_line2: (c.address_line2 || "").toUpperCase(),
+          address_line3: (c.address_line3 || "").toUpperCase(),
+          city: (c.city || "").toUpperCase(),
+          district: (c.district || "").toUpperCase(),
+          state: (c.state || "").toUpperCase(),
+          pincode: (c.pincode || "").toUpperCase(),
+          complete_address: (c.complete_address || "").toUpperCase(),
           photo_url: c.photo_url || "",
         });
         setDealLinks(
@@ -84,20 +98,35 @@ export default function CustomerDataBankEditPage() {
       .finally(() => setLoading(false));
   }, [params?.id]);
 
-  const handleRevealForEdit = async () => {
-    const res = await fetch(`/api/customer/data/bank/customers/${params.id}/sensitive`, {
-      method: "POST",
-    });
-    const d = await res.json();
-    if (res.ok) {
-      setForm((prev) => ({
-        ...prev,
-        pan_number: d.pan || "",
-        aadhaar_number: d.aadhaar || "",
-      }));
-      notify("Loaded unmasked PAN/Aadhaar (audited)", "info");
-    } else {
-      notify(d.error || "Not authorized to view sensitive IDs", "error");
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (localPhone.length !== 10) {
+      notify("Please enter a valid 10-digit mobile number", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/customer/data/bank/customers/${params.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...form,
+          phone_number: joinPhoneParts(countryCode, localPhone),
+          deal_customer_updates: dealLinks.map((dl) => ({
+            deal_customer_id: dl.deal_customer_id,
+            customer_type: dl.customer_type,
+          })),
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        notify(d.error || "Failed to save customer updates", "error");
+        return;
+      }
+      notify(`Updated ${customerCode}!`);
+      router.push(`/customer/data/bank/view/${params.id}`);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -122,32 +151,7 @@ export default function CustomerDataBankEditPage() {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const res = await fetch(`/api/customer/data/bank/customers/${params.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...form,
-          deal_customer_updates: dealLinks.map((dl) => ({
-            deal_customer_id: dl.deal_customer_id,
-            customer_type: dl.customer_type,
-          })),
-        }),
-      });
-      const d = await res.json();
-      if (!res.ok) {
-        notify(d.error || "Failed to save customer updates", "error");
-        return;
-      }
-      notify(`Updated ${customerCode}!`);
-      router.push(`/customer/data/bank/view/${params.id}`);
-    } finally {
-      setSaving(false);
-    }
-  };
+  const districtOptions = INDIA_STATE_DISTRICTS[form.state] || [];
 
   if (loading) {
     return <div className="h-48 animate-pulse rounded-xl bg-white" />;
@@ -162,15 +166,6 @@ export default function CustomerDataBankEditPage() {
         >
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Customer View
         </Link>
-        {can("customer_bank.sensitive.view") && (
-          <button
-            type="button"
-            onClick={handleRevealForEdit}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900"
-          >
-            <ShieldAlert className="h-3.5 w-3.5" /> Reveal Existing Sensitive IDs
-          </button>
-        )}
       </div>
 
       <div className="rounded-2xl border border-[#164B34]/15 bg-white p-6 shadow-sm">
@@ -181,7 +176,7 @@ export default function CustomerDataBankEditPage() {
           Edit Customer Profile
         </h2>
         <p className="mt-1 text-xs text-gray-500">
-          Leave masked PAN/Aadhaar values untouched to keep existing encrypted values safely intact, or enter new values to re-encrypt.
+          All text inputs are recorded in CAPITAL LETTERS automatically (except Email ID).
         </p>
 
         {/* Customer Photo Uploader */}
@@ -239,38 +234,55 @@ export default function CustomerDataBankEditPage() {
             <input
               required
               value={form.customer_name}
-              onChange={(e) => setForm({ ...form, customer_name: e.target.value })}
-              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+              onChange={(e) => setForm({ ...form, customer_name: e.target.value.toUpperCase() })}
+              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm uppercase"
             />
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-              Father / Husband Name
-            </label>
-            <input
-              value={form.father_husband_name}
-              onChange={(e) => setForm({ ...form, father_husband_name: e.target.value })}
-              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-              Phone Number *
+              Father / Husband Name *
             </label>
             <input
               required
-              value={form.phone_number}
-              onChange={(e) => setForm({ ...form, phone_number: e.target.value })}
-              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+              value={form.father_husband_name}
+              onChange={(e) => setForm({ ...form, father_husband_name: e.target.value.toUpperCase() })}
+              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm uppercase"
             />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#164B34]">
+              Phone Number (Country Code + 10 Digits) *
+            </label>
+            <div className="flex gap-2">
+              <select
+                value={countryCode}
+                onChange={(e) => setCountryCode(e.target.value)}
+                className="w-28 rounded-lg border border-gray-200 bg-white px-2 py-2 text-xs font-semibold"
+              >
+                {COUNTRY_CODES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                required
+                inputMode="numeric"
+                maxLength={10}
+                value={localPhone}
+                onChange={(e) => setLocalPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                placeholder="10-digit mobile"
+                className="flex-1 rounded-lg border border-gray-200 px-3 py-2 font-mono text-sm"
+              />
+            </div>
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold text-[#164B34]">Email ID</label>
             <input
               type="email"
               value={form.email_id}
-              onChange={(e) => setForm({ ...form, email_id: e.target.value })}
-              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+              onChange={(e) => setForm({ ...form, email_id: e.target.value.toLowerCase() })}
+              className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm lowercase"
             />
           </div>
           <div>
@@ -295,8 +307,10 @@ export default function CustomerDataBankEditPage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#164B34]">PAN Number</label>
+            <label className="mb-1 block text-xs font-semibold text-[#164B34]">PAN Number *</label>
             <input
+              required
+              maxLength={10}
               value={form.pan_number}
               onChange={(e) => setForm({ ...form, pan_number: e.target.value.toUpperCase() })}
               className="w-full rounded-lg border border-gray-200 px-3 py-2 font-mono text-sm uppercase"
@@ -304,11 +318,14 @@ export default function CustomerDataBankEditPage() {
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-              Aadhaar Number (Last 4 Digits or 12 Digits)
+              Aadhaar Number (12 Digits) *
             </label>
             <input
+              required
+              inputMode="numeric"
+              maxLength={12}
               value={form.aadhaar_number}
-              onChange={(e) => setForm({ ...form, aadhaar_number: e.target.value })}
+              onChange={(e) => setForm({ ...form, aadhaar_number: e.target.value.replace(/\D/g, "").slice(0, 12) })}
               className="w-full rounded-lg border border-gray-200 px-3 py-2 font-mono text-sm"
             />
           </div>
@@ -319,53 +336,96 @@ export default function CustomerDataBankEditPage() {
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
                 value={form.address_line1}
-                onChange={(e) => setForm({ ...form, address_line1: e.target.value })}
+                onChange={(e) => setForm({ ...form, address_line1: e.target.value.toUpperCase() })}
                 placeholder="Address Line 1"
-                className="rounded-lg border border-gray-200 px-3 py-2 text-sm sm:col-span-2"
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm uppercase sm:col-span-2"
               />
               <input
                 value={form.address_line2}
-                onChange={(e) => setForm({ ...form, address_line2: e.target.value })}
+                onChange={(e) => setForm({ ...form, address_line2: e.target.value.toUpperCase() })}
                 placeholder="Address Line 2"
-                className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm uppercase"
               />
               <input
                 value={form.address_line3}
-                onChange={(e) => setForm({ ...form, address_line3: e.target.value })}
+                onChange={(e) => setForm({ ...form, address_line3: e.target.value.toUpperCase() })}
                 placeholder="Address Line 3"
-                className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+                className="rounded-lg border border-gray-200 px-3 py-2 text-sm uppercase"
               />
-              <input
-                value={form.city}
-                onChange={(e) => setForm({ ...form, city: e.target.value })}
-                placeholder="City"
-                className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
-              />
-              <input
-                value={form.district}
-                onChange={(e) => setForm({ ...form, district: e.target.value })}
-                placeholder="District"
-                className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
-              />
-              <input
-                value={form.state}
-                onChange={(e) => setForm({ ...form, state: e.target.value })}
-                placeholder="State"
-                className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
-              />
+              <select
+                value={INDIA_STATES_LIST.includes(form.state) ? form.state : ""}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    state: e.target.value.toUpperCase(),
+                    district: "",
+                  })
+                }
+                className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm uppercase"
+              >
+                <option value="">SELECT STATE</option>
+                {INDIA_STATES_LIST.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+              <div>
+                <input
+                  list="edit-district-options"
+                  value={form.district}
+                  onChange={(e) => setForm({ ...form, district: e.target.value.toUpperCase() })}
+                  placeholder="District"
+                  className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm uppercase"
+                />
+                <datalist id="edit-district-options">
+                  {districtOptions.map((dt) => (
+                    <option key={dt} value={dt} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <input
+                  list="edit-city-options"
+                  value={form.city}
+                  onChange={(e) => setForm({ ...form, city: e.target.value.toUpperCase() })}
+                  placeholder="City"
+                  className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm uppercase"
+                />
+                <datalist id="edit-city-options">
+                  {INDIA_CITIES_SUGGESTIONS.map((ct) => (
+                    <option key={ct} value={ct} />
+                  ))}
+                </datalist>
+              </div>
               <input
                 value={form.pincode}
-                onChange={(e) => setForm({ ...form, pincode: e.target.value })}
-                placeholder="Pincode"
-                className="rounded-lg border border-gray-200 px-3 py-2 text-sm"
+                maxLength={6}
+                onChange={(e) => {
+                  const pin = e.target.value.replace(/\D/g, "").slice(0, 6);
+                  setForm((prev) => ({ ...prev, pincode: pin }));
+                  if (pin.length === 6) {
+                    void lookupIndianPincode(pin).then((info) => {
+                      if (!info) return;
+                      setForm((prev) => ({
+                        ...prev,
+                        state: prev.state || info.state,
+                        district: prev.district || info.district,
+                        city: prev.city || info.city,
+                      }));
+                    });
+                  }
+                }}
+                placeholder="Pincode (6 digits)"
+                className="rounded-lg border border-gray-200 px-3 py-2 font-mono text-sm uppercase"
               />
             </div>
             <textarea
               rows={2}
               value={form.complete_address}
-              onChange={(e) => setForm({ ...form, complete_address: e.target.value })}
+              onChange={(e) => setForm({ ...form, complete_address: e.target.value.toUpperCase() })}
               placeholder="Or full address string (auto-updated when structured lines are filled)"
-              className="mt-2 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+              className="mt-2 w-full rounded-lg border border-gray-200 px-3 py-2 text-sm uppercase"
             />
           </div>
         </div>

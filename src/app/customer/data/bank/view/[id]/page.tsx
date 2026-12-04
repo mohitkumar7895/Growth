@@ -5,8 +5,8 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
+  Download,
   Edit3,
-  ShieldAlert,
   Archive,
   BriefcaseBusiness,
   Phone,
@@ -71,9 +71,6 @@ export default function CustomerDataBankViewPage() {
   const router = useRouter();
   const { can, notify } = useCustomerDataBank();
   const [data, setData] = useState<CustomerDetailPayload | null>(null);
-  const [revealed, setRevealed] = useState<{ pan: string | null; aadhaar: string | null } | null>(
-    null
-  );
 
   useEffect(() => {
     if (!params?.id) return;
@@ -82,20 +79,6 @@ export default function CustomerDataBankViewPage() {
       .then((d) => setData(d))
       .catch(() => {});
   }, [params?.id]);
-
-  const handleRevealSensitive = async () => {
-    if (!params?.id) return;
-    const res = await fetch(`/api/customer/data/bank/customers/${params.id}/sensitive`, {
-      method: "POST",
-    });
-    const d = await res.json();
-    if (!res.ok) {
-      notify(d.error || "Not authorized to reveal sensitive fields", "error");
-      return;
-    }
-    setRevealed({ pan: d.pan, aadhaar: d.aadhaar });
-    notify("Unmasked PAN & Aadhaar revealed (access audited)", "info");
-  };
 
   const handleToggleArchive = async () => {
     if (!data) return;
@@ -127,15 +110,14 @@ export default function CustomerDataBankViewPage() {
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Customers Table
         </Link>
         <div className="flex flex-wrap gap-2">
-          {can("customer_bank.sensitive.view") && !revealed && (
-            <button
-              type="button"
-              onClick={handleRevealSensitive}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900"
-            >
-              <ShieldAlert className="h-3.5 w-3.5" /> Reveal PAN &amp; Aadhaar (Audited)
-            </button>
-          )}
+          <a
+            href={`/api/customer/data/bank/customers/${customer.id}/pdf`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C3323] px-4 py-2 text-xs font-semibold text-[#E0C796] hover:bg-[#164B34]"
+          >
+            <Download className="h-3.5 w-3.5" /> Download PDF
+          </a>
           {can("customer_bank.edit") && (
             <Link
               href={`/customer/data/bank/edit/${customer.id}`}
@@ -215,14 +197,12 @@ export default function CustomerDataBankViewPage() {
             </strong>
           </div>
           <div className="rounded-xl bg-[#F6F7F2] p-3.5">
-            <span className="block text-[10px] uppercase text-gray-500">
-              PAN / Aadhaar ({revealed ? "Unmasked" : "Masked"})
-            </span>
+            <span className="block text-[10px] uppercase text-gray-500">PAN &amp; Aadhaar Details</span>
             <strong className="mt-1 block font-mono text-sm text-[#0C3323]">
-              PAN: {revealed ? revealed.pan || "—" : customer.pan_masked || "—"}
+              PAN: {customer.pan_masked || "—"}
             </strong>
             <strong className="block font-mono text-sm text-[#0C3323]">
-              Aadhaar: {revealed ? revealed.aadhaar || "—" : customer.aadhaar_masked || "—"}
+              Aadhaar: {customer.aadhaar_masked || "—"}
             </strong>
           </div>
           <div className="rounded-xl bg-[#F6F7F2] p-3.5 sm:col-span-2">

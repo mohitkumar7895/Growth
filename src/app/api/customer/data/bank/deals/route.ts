@@ -1,15 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query, queryOne, execute } from "@/lib/db";
 import { requireCustomerBankUser } from "@/lib/auth";
+import { decryptSensitiveText } from "@/lib/crypto";
 import {
   allocateSequenceCode,
   ensureCustomerBankSchema,
   formatCompleteAddress,
   invalidateServerCustomerBankCache,
   logCustomerBankAudit,
+  normalizeEmailLower,
   normalizeProjectName,
   packSensitiveIds,
   parseSizeParts,
+  toIsoDateString,
+  toUpperTrimmed,
   withTransaction,
 } from "@/lib/customerBankDb";
 import {
@@ -39,12 +43,12 @@ export async function GET(req: NextRequest) {
       if (!deal) {
         return NextResponse.json({ error: "Deal not found" }, { status: 404 });
       }
-      const [participants, salesPersons] = await Promise.all([
+      const [rawParticipants, salesPersons] = await Promise.all([
         query<Record<string, unknown>>(
           `SELECT dc.id AS deal_customer_id, dc.customer_type, dc.sort_order, dc.is_archived AS link_archived,
                   c.id AS customer_id, c.customer_code, c.customer_name, c.father_husband_name,
-                  c.gender, DATE_FORMAT(c.date_of_birth, '%Y-%m-%d') AS date_of_birth,
-                  c.pan_masked, c.aadhaar_masked, c.aadhaar_last4, c.complete_address,
+                  c.gender, DATE_FORMAT(NULLIF(c.date_of_birth, '0000-00-00'), '%Y-%m-%d') AS date_of_birth,
+                  c.pan_masked, c.pan_encrypted, c.aadhaar_masked, c.aadhaar_encrypted, c.aadhaar_last4, c.complete_address,
                   c.phone_number, c.email_id, c.photo_url, c.is_active, c.is_archived
            FROM customer_bank_deal_customers dc
            JOIN customer_bank_customers c ON c.id = dc.customer_id
@@ -61,6 +65,19 @@ export async function GET(req: NextRequest) {
           [dealId]
         ),
       ]);
+      const participants = rawParticipants.map((r) => {
+        const { pan_encrypted, aadhaar_encrypted, ...rest } = r;
+        const panFull = decryptSensitiveText(pan_encrypted as string | null) || (r.pan_masked as string | null) || null;
+        const aadhaarFull =
+          decryptSensitiveText(aadhaar_encrypted as string | null) ||
+          (r.aadhaar_masked as string | null) ||
+          (r.aadhaar_last4 ? `XXXX XXXX ${String(r.aadhaar_last4)}` : null);
+        return {
+          ...rest,
+          pan_masked: panFull,
+          aadhaar_masked: aadhaarFull,
+        };
+      });
       return NextResponse.json(
         { deal, participants, salesPersons },
         { headers: { "Cache-Control": "no-store" } }
@@ -318,11 +335,30 @@ export async function POST(req: NextRequest) {
         } else {
           customerCode = await allocateSequenceCode(conn, "CUSTOMER");
           const packed = packSensitiveIds({
-            pan: cust.pan_number || null,
-            aadhaar: cust.aadhaar_number || null,
+            pan: toUpperTrimmed(cust.pan_number),
+            aadhaar: cust.aadhaar_number?.trim() || null,
           });
-          const formattedAddr = formatCompleteAddress(cust);
-          const cleanDob = cust.date_of_birth && /^\d{4}-\d{2}-\d{2}$/.test(cust.date_of_birth) ? cust.date_of_birth : null;
+          const upperName = toUpperTrimmed(cust.customer_name) || "";
+          const upperFather = toUpperTrimmed(cust.father_husband_name);
+          const upperAddr1 = toUpperTrimmed(cust.address_line1);
+          const upperAddr2 = toUpperTrimmed(cust.address_line2);
+          const upperAddr3 = toUpperTrimmed(cust.address_line3);
+          const upperCity = toUpperTrimmed(cust.city);
+          const upperDistrict = toUpperTrimmed(cust.district);
+          const upperState = toUpperTrimmed(cust.state);
+          const upperPin = toUpperTrimmed(cust.pincode);
+          const formattedAddr = formatCompleteAddress({
+            address_line1: upperAddr1,
+            address_line2: upperAddr2,
+            address_line3: upperAddr3,
+            city: upperCity,
+            district: upperDistrict,
+            state: upperState,
+            pincode: upperPin,
+            complete_address: cust.complete_address,
+          });
+          const cleanDob = toIsoDateString(cust.date_of_birth);
+          const lowerEmail = normalizeEmailLower(cust.email_id);
           const [insCust] = await conn.execute(
             `INSERT INTO customer_bank_customers
              (customer_code, customer_name, father_husband_name, gender, date_of_birth,
@@ -333,8 +369,8 @@ export async function POST(req: NextRequest) {
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
             [
               customerCode,
-              cust.customer_name.trim(),
-              cust.father_husband_name?.trim() || null,
+              upperName,
+              upperFather,
               cust.gender?.trim() || null,
               cleanDob,
               packed.pan_masked,
@@ -345,16 +381,16 @@ export async function POST(req: NextRequest) {
               packed.aadhaar_encrypted,
               packed.aadhaar_hash,
               cust.aadhaar_consent_note || null,
-              cust.address_line1?.trim() || null,
-              cust.address_line2?.trim() || null,
-              cust.address_line3?.trim() || null,
-              cust.city?.trim() || null,
-              cust.district?.trim() || null,
-              cust.state?.trim() || null,
-              cust.pincode?.trim() || null,
+              upperAddr1,
+              upperAddr2,
+              upperAddr3,
+              upperCity,
+              upperDistrict,
+              upperState,
+              upperPin,
               formattedAddr,
               cust.phone_number.trim(),
-              cust.email_id?.trim() || null,
+              lowerEmail,
               cust.photo_url?.trim() || null,
               actor.id,
               actor.id,

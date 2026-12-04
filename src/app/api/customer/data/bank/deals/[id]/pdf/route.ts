@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query, queryOne } from "@/lib/db";
 import { requireCustomerBankUser } from "@/lib/auth";
+import { decryptSensitiveText } from "@/lib/crypto";
 import { ensureCustomerBankSchema, logCustomerBankAudit } from "@/lib/customerBankDb";
 import { generateDealSummaryPdf } from "@/lib/dealPdf";
 import { apiError, getClientIp } from "@/lib/security";
@@ -49,7 +50,7 @@ export async function GET(
     const [participants, salesPersons] = await Promise.all([
       query<Record<string, unknown>>(
         `SELECT dc.customer_type, c.customer_code, c.customer_name, c.phone_number, c.email_id,
-                c.pan_masked, c.aadhaar_masked, c.complete_address
+                c.pan_masked, c.pan_encrypted, c.aadhaar_masked, c.aadhaar_encrypted, c.aadhaar_last4, c.complete_address
          FROM customer_bank_deal_customers dc
          JOIN customer_bank_customers c ON c.id = dc.customer_id
          WHERE dc.deal_id = ? AND dc.is_archived = 0
@@ -88,16 +89,25 @@ export async function GET(
         name: String(sp.name),
         phone: sp.phone_number ? String(sp.phone_number) : null,
       })),
-      participants: participants.map((p) => ({
-        role: String(p.customer_type),
-        code: String(p.customer_code),
-        name: String(p.customer_name),
-        phone: String(p.phone_number || ""),
-        email: p.email_id ? String(p.email_id) : null,
-        panMasked: p.pan_masked ? String(p.pan_masked) : null,
-        aadhaarMasked: p.aadhaar_masked ? String(p.aadhaar_masked) : null,
-        address: p.complete_address ? String(p.complete_address) : null,
-      })),
+      participants: participants.map((p) => {
+        const panFull =
+          decryptSensitiveText(p.pan_encrypted as string | null) ||
+          (p.pan_masked ? String(p.pan_masked) : null);
+        const aadhaarFull =
+          decryptSensitiveText(p.aadhaar_encrypted as string | null) ||
+          (p.aadhaar_masked ? String(p.aadhaar_masked) : null) ||
+          (p.aadhaar_last4 ? `XXXX XXXX ${String(p.aadhaar_last4)}` : null);
+        return {
+          role: String(p.customer_type),
+          code: String(p.customer_code),
+          name: String(p.customer_name),
+          phone: String(p.phone_number || ""),
+          email: p.email_id ? String(p.email_id) : null,
+          panMasked: panFull,
+          aadhaarMasked: aadhaarFull,
+          address: p.complete_address ? String(p.complete_address) : null,
+        };
+      }),
       photosCount: photos.length,
       documents,
     });

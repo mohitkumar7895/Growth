@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { Edit3, Eye, Search, ShieldAlert } from "lucide-react";
+import { Edit3, Eye, Search } from "lucide-react";
 import { useCustomerDataBank } from "@/context/CustomerDataBankContext";
 import { readAdminCacheJson } from "@/lib/adminCache";
 
@@ -25,7 +25,7 @@ interface ClientRegisterRow {
 }
 
 export default function ClientRegisterPage() {
-  const { can, notify } = useCustomerDataBank();
+  const { can } = useCustomerDataBank();
   const [clients, setClients] = useState<ClientRegisterRow[]>(
     () =>
       readAdminCacheJson<{ clients?: ClientRegisterRow[] }>(
@@ -34,9 +34,6 @@ export default function ClientRegisterPage() {
   );
   const [loading, setLoading] = useState(clients.length === 0);
   const [searchQ, setSearchQ] = useState("");
-  const [revealed, setRevealed] = useState<
-    Record<number, { pan: string | null; aadhaar: string | null }>
-  >({});
 
   const loadClients = async () => {
     setLoading(true);
@@ -58,21 +55,6 @@ export default function ClientRegisterPage() {
     void loadClients();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const handleReveal = async (id: number) => {
-    const res = await fetch("/api/customer/data/bank/profiles/clients", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "revealSensitive", id }),
-    });
-    const d = await res.json();
-    if (!res.ok) {
-      notify(d.error || "Permission required", "error");
-      return;
-    }
-    setRevealed((prev) => ({ ...prev, [id]: { pan: d.pan, aadhaar: d.aadhaar } }));
-    notify("Sensitive PAN & Aadhaar revealed (access audited)", "info");
-  };
 
   return (
     <div className="space-y-5">
@@ -146,9 +128,7 @@ export default function ClientRegisterPage() {
                   </td>
                 </tr>
               ) : (
-                clients.map((c) => {
-                  const unmasked = revealed[c.id];
-                  return (
+                clients.map((c) => (
                     <tr key={c.id} className="hover:bg-[#F6F7F2]/60">
                       <td className="whitespace-nowrap px-3 py-3 font-mono font-bold text-[#0C3323]">
                         {c.customer_code}
@@ -183,22 +163,10 @@ export default function ClientRegisterPage() {
                         {c.date_of_birth ? String(c.date_of_birth).slice(0, 10) : "—"}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono">
-                        <div className="flex items-center gap-1">
-                          <span>{unmasked ? unmasked.pan || "—" : c.pan_masked || "—"}</span>
-                          {can("customer_bank.sensitive.view") && !unmasked && c.pan_masked && (
-                            <button
-                              type="button"
-                              onClick={() => void handleReveal(c.id)}
-                              title="Reveal PAN & Aadhaar (Audited)"
-                              className="text-amber-600 hover:text-amber-800"
-                            >
-                              <ShieldAlert className="h-3 w-3" />
-                            </button>
-                          )}
-                        </div>
+                        {c.pan_masked || "—"}
                       </td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono">
-                        {unmasked ? unmasked.aadhaar || "—" : c.aadhaar_masked || "—"}
+                        {c.aadhaar_masked || "—"}
                       </td>
                       <td className="max-w-xs truncate px-3 py-3" title={c.complete_address || ""}>
                         {c.complete_address || "—"}
@@ -238,8 +206,7 @@ export default function ClientRegisterPage() {
                         </div>
                       </td>
                     </tr>
-                  );
-                })
+                ))
               )}
             </tbody>
           </table>

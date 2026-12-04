@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query, queryOne, execute } from "@/lib/db";
 import { requireCustomerBankUser } from "@/lib/auth";
+import { decryptSensitiveText } from "@/lib/crypto";
 import {
   ensureCustomerBankSchema,
   formatCompleteAddress,
   logCustomerBankAudit,
+  normalizeEmailLower,
   packSensitiveIds,
+  toIsoDateString,
+  toUpperTrimmed,
 } from "@/lib/customerBankDb";
 import { cbUpdateCustomerSchema } from "@/lib/customerBankValidations";
 import { apiError, getClientIp } from "@/lib/security";
@@ -27,10 +31,10 @@ export async function GET(
       return NextResponse.json({ error: "Invalid customer ID" }, { status: 400 });
     }
 
-    const customer = await queryOne<Record<string, unknown>>(
+    const rawCustomer = await queryOne<Record<string, unknown>>(
       `SELECT id, customer_code, customer_name, father_husband_name,
-              gender, DATE_FORMAT(date_of_birth, '%Y-%m-%d') AS date_of_birth,
-              pan_masked, aadhaar_last4, aadhaar_masked, aadhaar_consent_note,
+              gender, DATE_FORMAT(NULLIF(date_of_birth, '0000-00-00'), '%Y-%m-%d') AS date_of_birth,
+              pan_masked, pan_encrypted, aadhaar_last4, aadhaar_masked, aadhaar_encrypted, aadhaar_consent_note,
               address_line1, address_line2, address_line3, city, district, state, pincode,
               complete_address, phone_number, email_id, photo_url, is_active, is_archived,
               created_at, updated_at
@@ -40,9 +44,24 @@ export async function GET(
       [customerId]
     );
 
-    if (!customer) {
+    if (!rawCustomer) {
       return NextResponse.json({ error: "Customer not found" }, { status: 404 });
     }
+
+    const { pan_encrypted, aadhaar_encrypted, ...restCustomer } = rawCustomer;
+    const panFull =
+      decryptSensitiveText(pan_encrypted as string | null) ||
+      (rawCustomer.pan_masked as string | null) ||
+      null;
+    const aadhaarFull =
+      decryptSensitiveText(aadhaar_encrypted as string | null) ||
+      (rawCustomer.aadhaar_masked as string | null) ||
+      (rawCustomer.aadhaar_last4 ? `XXXX XXXX ${String(rawCustomer.aadhaar_last4)}` : null);
+    const customer = {
+      ...restCustomer,
+      pan_masked: panFull,
+      aadhaar_masked: aadhaarFull,
+    };
 
     const deals = await query<Record<string, unknown>>(
       `SELECT dc.id AS deal_customer_id, dc.customer_type, dc.is_archived AS link_archived,
@@ -139,7 +158,7 @@ export async function PUT(
 
     const d = parsed.data;
     const packed = packSensitiveIds({
-      pan: d.pan_number,
+      pan: toUpperTrimmed(d.pan_number),
       aadhaar: d.aadhaar_number,
       existing: {
         pan_masked: existing.pan_masked as string | null,
@@ -151,8 +170,27 @@ export async function PUT(
         aadhaar_hash: existing.aadhaar_hash as string | null,
       },
     });
-    const formattedAddress = formatCompleteAddress(d);
-    const cleanDob = d.date_of_birth && /^\d{4}-\d{2}-\d{2}$/.test(d.date_of_birth) ? d.date_of_birth : null;
+    const upperName = toUpperTrimmed(d.customer_name) || "";
+    const upperFather = toUpperTrimmed(d.father_husband_name);
+    const upperAddr1 = toUpperTrimmed(d.address_line1);
+    const upperAddr2 = toUpperTrimmed(d.address_line2);
+    const upperAddr3 = toUpperTrimmed(d.address_line3);
+    const upperCity = toUpperTrimmed(d.city);
+    const upperDistrict = toUpperTrimmed(d.district);
+    const upperState = toUpperTrimmed(d.state);
+    const upperPin = toUpperTrimmed(d.pincode);
+    const formattedAddress = formatCompleteAddress({
+      address_line1: upperAddr1,
+      address_line2: upperAddr2,
+      address_line3: upperAddr3,
+      city: upperCity,
+      district: upperDistrict,
+      state: upperState,
+      pincode: upperPin,
+      complete_address: d.complete_address,
+    });
+    const cleanDob = toIsoDateString(d.date_of_birth);
+    const lowerEmail = normalizeEmailLower(d.email_id);
 
     await execute(
       `UPDATE customer_bank_customers
@@ -175,8 +213,8 @@ export async function PUT(
            updated_by = ?
        WHERE id = ?`,
       [
-        d.customer_name.trim(),
-        d.father_husband_name?.trim() || null,
+        upperName,
+        upperFather,
         d.gender !== undefined ? 1 : 0,
         d.gender?.trim() || null,
         d.date_of_birth !== undefined ? 1 : 0,
@@ -190,22 +228,22 @@ export async function PUT(
         packed.aadhaar_hash,
         d.aadhaar_consent_note?.trim() || (existing.aadhaar_consent_note as string | null) || null,
         d.address_line1 !== undefined ? 1 : 0,
-        d.address_line1?.trim() || null,
+        upperAddr1,
         d.address_line2 !== undefined ? 1 : 0,
-        d.address_line2?.trim() || null,
+        upperAddr2,
         d.address_line3 !== undefined ? 1 : 0,
-        d.address_line3?.trim() || null,
+        upperAddr3,
         d.city !== undefined ? 1 : 0,
-        d.city?.trim() || null,
+        upperCity,
         d.district !== undefined ? 1 : 0,
-        d.district?.trim() || null,
+        upperDistrict,
         d.state !== undefined ? 1 : 0,
-        d.state?.trim() || null,
+        upperState,
         d.pincode !== undefined ? 1 : 0,
-        d.pincode?.trim() || null,
+        upperPin,
         formattedAddress,
         d.phone_number.trim(),
-        d.email_id?.trim() || null,
+        lowerEmail,
         d.photo_url !== undefined ? 1 : 0,
         d.photo_url?.trim() || null,
         d.is_active ?? null,

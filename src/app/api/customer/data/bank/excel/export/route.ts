@@ -16,12 +16,7 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const isTemplate = searchParams.get("template") === "1";
-    const includeSensitive = !isTemplate && searchParams.get("includeSensitive") === "1";
-
-    if (includeSensitive) {
-      // Unmasked PAN/Aadhaar exports require explicit elevated permission and are strictly audited
-      await requireCustomerBankUser("customer_bank.excel.export_sensitive");
-    }
+    const includeSensitive = !isTemplate && searchParams.get("masked") !== "1";
 
     const q = searchParams.get("q")?.trim() || "";
     const projectId = searchParams.get("projectId");
@@ -156,7 +151,7 @@ export async function GET(req: NextRequest) {
       : await query<Record<string, unknown>>(
           `SELECT d.deal_code, c.photo_url, c.customer_code, c.customer_name, c.father_husband_name,
                   c.phone_number, c.email_id, c.gender,
-                  DATE_FORMAT(c.date_of_birth, '%Y-%m-%d') AS date_of_birth,
+                  DATE_FORMAT(NULLIF(c.date_of_birth, '0000-00-00'), '%Y-%m-%d') AS date_of_birth,
                   c.pan_masked, c.pan_encrypted, c.aadhaar_masked, c.aadhaar_last4, c.aadhaar_encrypted,
                   c.complete_address,
                   dc.customer_type, d.deal_type, d.complete_property_details,
@@ -186,7 +181,7 @@ export async function GET(req: NextRequest) {
     const masterWs = wb.addWorksheet("Master Data");
     masterWs.mergeCells("A1:W1");
     const titleCell = masterWs.getCell("A1");
-    titleCell.value = `GROWTH REALTECH — CUSTOMER DATA BANK${includeSensitive ? " (AUTHORIZED FULL SENSITIVE EXPORT)" : " (MASKED PRIVACY EXPORT)"}`;
+    titleCell.value = `GROWTH REALTECH — CUSTOMER DATA BANK${isTemplate ? " (IMPORT TEMPLATE)" : " (FULL MASTER EXPORT)"}`;
     titleCell.font = { bold: true, size: 14, color: { argb: "FFE0C796" } };
     titleCell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0C3323" } };
     titleCell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
@@ -370,7 +365,7 @@ export async function GET(req: NextRequest) {
       actorId: actor.id,
       actorName: actor.name,
       actorRole: actor.roleSlug,
-      action: includeSensitive ? "EXPORT_SENSITIVE_EXCEL" : "EXPORT_MASKED_EXCEL",
+      action: includeSensitive ? "EXPORT_FULL_EXCEL" : "EXPORT_TEMPLATE_EXCEL",
       entityType: "excel",
       details: `Exported ${rows.length} rows (${filename})`,
       ipAddress: getClientIp(req),

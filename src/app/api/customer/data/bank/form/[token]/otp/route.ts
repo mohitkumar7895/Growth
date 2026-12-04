@@ -40,13 +40,12 @@ export async function POST(
     const ip = getClientIp(req);
     const body = await req.json();
     const action = String(body?.action || "send");
-    const phone = String(body?.phone || "").replace(/[^\d+]/g, "");
     const email = String(body?.email || "").trim().toLowerCase();
-    const target = email || phone;
+    const target = email;
 
-    if (!target || target.length < 6) {
+    if (!target || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) {
       return NextResponse.json(
-        { error: "Please enter a valid mobile number or email for OTP verification." },
+        { error: "Please enter a valid Email ID for Email OTP verification." },
         { status: 400 }
       );
     }
@@ -61,26 +60,22 @@ export async function POST(
       }
       const otp = String(crypto.randomInt(100000, 999999));
       const otpHash = hashOtp(target, otp);
-      const isEmail = Boolean(email);
 
       await execute(
         `INSERT INTO otp_verifications (channel, email, phone, otp_hash, expires_at)
-         VALUES (?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 5 MINUTE))`,
-        [isEmail ? "email" : "phone", isEmail ? email : null, !isEmail ? phone : null, otpHash]
+         VALUES ('email', ?, NULL, ?, DATE_ADD(NOW(), INTERVAL 5 MINUTE))`,
+        [email, otpHash]
       );
 
-      let delivered = false;
-      if (isEmail) {
-        const mailRes = await sendOtpEmail({ to: email, otp });
-        delivered = mailRes.delivered;
-      }
+      const mailRes = await sendOtpEmail({ to: email, otp });
+      const delivered = mailRes.delivered;
 
       return NextResponse.json({
         success: true,
         delivered,
         message: delivered
-          ? `Verification OTP sent to ${target}.`
-          : `Verification OTP generated. Use code: ${otp}`,
+          ? `Verification OTP sent to ${email}.`
+          : `Email Verification OTP generated. Use code: ${otp}`,
         ...(delivered ? {} : { demoOtp: otp }),
       });
     }
@@ -90,11 +85,10 @@ export async function POST(
       if (!/^\d{6}$/.test(otp)) {
         return NextResponse.json({ error: "Enter valid 6-digit OTP" }, { status: 400 });
       }
-      const col = email ? "email" : "phone";
       const rec = await queryOne<{ id: number; otp_hash: string; attempts: number }>(
         `SELECT id, otp_hash, attempts
          FROM otp_verifications
-         WHERE ${col} = ? AND expires_at >= NOW()
+         WHERE email = ? AND expires_at >= NOW()
          ORDER BY id DESC LIMIT 1`,
         [target]
       );

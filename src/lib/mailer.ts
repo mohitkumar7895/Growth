@@ -251,3 +251,79 @@ export async function sendCustomerThankYouEmail(params: {
     return { delivered: false, error: errMsg };
   }
 }
+
+export async function sendSubmissionDecisionEmail(params: {
+  to: string;
+  name: string;
+  referenceCode: string;
+  status: "Approved" | "Rejected";
+  profileLabel: string;
+  generatedCode?: string | null;
+  reviewNotes?: string | null;
+}): Promise<{ delivered: boolean; error?: string }> {
+  const transporter = createTransporter();
+  if (!transporter) {
+    return { delivered: false, error: "SMTP credentials not configured" };
+  }
+
+  const isApproved = params.status === "Approved";
+  const badgeBg = isApproved ? "#edf7ef" : "#fef2f2";
+  const badgeColor = isApproved ? "#164B34" : "#991b1b";
+  const headline = isApproved
+    ? `Your ${params.profileLabel} Registration Has Been Approved`
+    : `Update on Your ${params.profileLabel} Registration (${params.referenceCode})`;
+
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #C6A66C;border-radius:14px;overflow:hidden;background:#ffffff;">
+      <div style="background:#0C3323;color:#ffffff;padding:22px 26px;">
+        <h2 style="margin:0;color:#E0C796;letter-spacing:0.08em;">GROWTH REALTECH</h2>
+        <p style="margin:5px 0 0;font-size:11px;letter-spacing:0.14em;color:#ffffffcc;">CUSTOMER DATA BANK • KYC VERIFICATION</p>
+      </div>
+      <div style="padding:24px 26px;color:#1C2921;">
+        <div style="display:inline-block;padding:5px 12px;border-radius:999px;background:${badgeBg};color:${badgeColor};font-size:11px;font-weight:700;">
+          ${isApproved ? "✓ APPROVED" : "✕ REJECTED"} · ${escapeHtml(params.referenceCode)}
+        </div>
+        <h3 style="margin:14px 0 10px;color:#0C3323;font-size:18px;">Hello ${escapeHtml(params.name)},</h3>
+        <p style="margin:0 0 14px;font-size:14px;line-height:1.6;">
+          ${
+            isApproved
+              ? `We are pleased to inform you that your ${escapeHtml(params.profileLabel)} KYC form submitted to Growth Realtech has been verified and <strong>approved</strong>.`
+              : `Thank you for submitting your ${escapeHtml(params.profileLabel)} KYC form to Growth Realtech. After review, this submission was marked as <strong>rejected</strong>.`
+          }
+        </p>
+        ${
+          params.generatedCode
+            ? `<p style="margin:0 0 14px;padding:12px 14px;border-radius:10px;background:#F6F7F2;border:1px solid #C6A66C;font-size:13px;"><strong>Assigned Profile Code:</strong> ${escapeHtml(
+                params.generatedCode
+              )}</p>`
+            : ""
+        }
+        ${
+          params.reviewNotes
+            ? `<p style="margin:0 0 14px;padding:12px 14px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;font-size:13px;"><strong>Review Remarks:</strong> ${escapeHtml(
+                params.reviewNotes
+              )}</p>`
+            : ""
+        }
+        <p style="margin:18px 0 0;font-size:12px;color:#555;">
+          For assistance, contact Growth Realtech Advisory Desk at <strong>+91 82875 69844</strong> or <a href="mailto:care@growthrealtech.in" style="color:#164B34;font-weight:600;">care@growthrealtech.in</a>.
+        </p>
+      </div>
+    </div>
+  `;
+
+  try {
+    await transporter.sendMail({
+      from: process.env.SMTP_FROM || `"Growth Realtech" <${process.env.SMTP_USER}>`,
+      to: params.to,
+      replyTo: "care@growthrealtech.in",
+      subject: headline,
+      html,
+    });
+    return { delivered: true };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error("[Mailer] Decision email failed (non-blocking):", errMsg);
+    return { delivered: false, error: errMsg };
+  }
+}
