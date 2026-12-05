@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { useCustomerDataBank } from "@/context/CustomerDataBankContext";
 import SearchableSelect from "@/components/customerBank/SearchableSelect";
+import { COUNTRY_CODES, joinPhoneParts, splitPhoneParts } from "@/lib/indiaLocations";
 import type {
   CustomerBankDeal,
   CustomerBankProperty,
@@ -40,6 +41,8 @@ interface ParticipantDraft {
   pan_number: string;
   aadhaar_number: string;
   complete_address: string;
+  country_code: string;
+  phone_local: string;
   phone_number: string;
   email_id: string;
   photo_url: string;
@@ -68,6 +71,8 @@ function makeBlankParticipant(customer_type: "Buyer" | "Seller"): ParticipantDra
     pan_number: "",
     aadhaar_number: "",
     complete_address: "",
+    country_code: "+91",
+    phone_local: "",
     phone_number: "",
     email_id: "",
     photo_url: "",
@@ -506,6 +511,7 @@ export default function CustomerDataBankAddPage() {
       notify("This customer is already added with that role in this form.", "info");
       return;
     }
+    const phoneParts = splitPhoneParts(c.phone_number);
     setParticipants((prev) => [
       ...prev,
       {
@@ -518,6 +524,8 @@ export default function CustomerDataBankAddPage() {
         pan_number: c.pan_masked || "",
         aadhaar_number: c.aadhaar_masked || "",
         complete_address: c.complete_address || "",
+        country_code: phoneParts.countryCode,
+        phone_local: phoneParts.localPhone,
         phone_number: c.phone_number,
         email_id: c.email_id || "",
         photo_url: c.photo_url || "",
@@ -556,12 +564,50 @@ export default function CustomerDataBankAddPage() {
     }
 
     const activeParticipants = participants.filter(
-      (p) => p.customer_name.trim() !== "" || p.phone_number.trim() !== "" || p.existing_customer_id
+      (p) =>
+        p.customer_name.trim() !== "" ||
+        p.phone_local.trim() !== "" ||
+        p.phone_number.trim() !== "" ||
+        p.existing_customer_id
     );
 
     if (activeParticipants.length === 0) {
       notify("Please add at least one Buyer or Seller before saving the deal.", "error");
       return;
+    }
+
+    for (let i = 0; i < activeParticipants.length; i++) {
+      const p = activeParticipants[i];
+      if (p.existing_customer_id) continue;
+      const roleLabel = `${p.customer_type} #${i + 1}`;
+      if (!p.customer_name.trim() || p.customer_name.trim().length < 2) {
+        notify(`${roleLabel}: Customer Name is required.`, "error");
+        return;
+      }
+      if (!p.father_husband_name.trim() || p.father_husband_name.trim().length < 2) {
+        notify(`${roleLabel}: Father / Husband Name is required.`, "error");
+        return;
+      }
+      if (p.phone_local.replace(/\D/g, "").length !== 10) {
+        notify(`${roleLabel}: Please enter a valid 10-digit Phone Number.`, "error");
+        return;
+      }
+      if (!p.email_id.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email_id.trim())) {
+        notify(`${roleLabel}: Valid Email ID is required.`, "error");
+        return;
+      }
+      if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/i.test(p.pan_number.trim())) {
+        notify(`${roleLabel}: Valid 10-character PAN Number is required (e.g. ABCDE1234F).`, "error");
+        return;
+      }
+      if (p.aadhaar_number.replace(/\D/g, "").length !== 12) {
+        notify(`${roleLabel}: Valid 12-digit Aadhaar Number is required.`, "error");
+        return;
+      }
+      if (!p.complete_address.trim() || p.complete_address.trim().length < 5) {
+        notify(`${roleLabel}: Complete Address is required.`, "error");
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -582,7 +628,9 @@ export default function CustomerDataBankAddPage() {
           pan_number: p.pan_number,
           aadhaar_number: p.aadhaar_number,
           complete_address: p.complete_address,
-          phone_number: p.phone_number,
+          phone_number: p.existing_customer_id
+            ? p.phone_number
+            : joinPhoneParts(p.country_code, p.phone_local),
           email_id: p.email_id,
           photo_url: p.photo_url || null,
         })),
@@ -1174,9 +1222,10 @@ export default function CustomerDataBankAddPage() {
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-                      Father / Husband Name
+                      Father / Husband Name *
                     </label>
                     <input
+                      required={!p.existing_customer_id}
                       disabled={Boolean(p.existing_customer_id)}
                       value={p.father_husband_name}
                       onChange={(e) =>
@@ -1190,24 +1239,53 @@ export default function CustomerDataBankAddPage() {
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-                      Phone Number *
+                      Phone Number * (Country Code + 10 Digits)
                     </label>
-                    <input
-                      required
-                      disabled={Boolean(p.existing_customer_id)}
-                      value={p.phone_number}
-                      onChange={(e) =>
-                        updateParticipant(p.uid, { phone_number: e.target.value })
-                      }
-                      placeholder="+91 98XXXXXXXX"
-                      className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm disabled:bg-gray-100"
-                    />
+                    <div className="flex gap-1.5">
+                      <select
+                        disabled={Boolean(p.existing_customer_id)}
+                        value={p.country_code}
+                        onChange={(e) => {
+                          const cc = e.target.value;
+                          updateParticipant(p.uid, {
+                            country_code: cc,
+                            phone_number: joinPhoneParts(cc, p.phone_local),
+                          });
+                        }}
+                        className="w-24 shrink-0 rounded-lg border border-gray-200 bg-white px-2 py-2 text-xs font-bold disabled:bg-gray-100"
+                      >
+                        {COUNTRY_CODES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        required={!p.existing_customer_id}
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={10}
+                        pattern="\d{10}"
+                        disabled={Boolean(p.existing_customer_id)}
+                        value={p.phone_local}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/\D/g, "").slice(0, 10);
+                          updateParticipant(p.uid, {
+                            phone_local: digits,
+                            phone_number: joinPhoneParts(p.country_code, digits),
+                          });
+                        }}
+                        placeholder="98XXXXXXXX (10 digits)"
+                        className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-sm disabled:bg-gray-100"
+                      />
+                    </div>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-                      Email ID
+                      Email ID *
                     </label>
                     <input
+                      required={!p.existing_customer_id}
                       type="email"
                       disabled={Boolean(p.existing_customer_id)}
                       value={p.email_id}
@@ -1220,14 +1298,16 @@ export default function CustomerDataBankAddPage() {
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-                      PAN Number
+                      PAN Number *
                     </label>
                     <input
+                      required={!p.existing_customer_id}
                       disabled={Boolean(p.existing_customer_id)}
                       value={p.pan_number}
                       onChange={(e) =>
                         updateParticipant(p.uid, { pan_number: e.target.value.toUpperCase() })
                       }
+                      minLength={10}
                       maxLength={10}
                       placeholder="ABCDE1234F"
                       className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-sm uppercase disabled:bg-gray-100"
@@ -1235,9 +1315,11 @@ export default function CustomerDataBankAddPage() {
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-                      Aadhaar No. (12 Digits)
+                      Aadhaar No. (12 Digits) *
                     </label>
                     <input
+                      required={!p.existing_customer_id}
+                      inputMode="numeric"
                       disabled={Boolean(p.existing_customer_id)}
                       value={p.aadhaar_number}
                       onChange={(e) =>
@@ -1245,16 +1327,19 @@ export default function CustomerDataBankAddPage() {
                           aadhaar_number: e.target.value.replace(/\D/g, "").slice(0, 12),
                         })
                       }
+                      minLength={12}
                       maxLength={12}
+                      pattern="\d{12}"
                       placeholder="12-digit Aadhaar Number"
                       className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-sm disabled:bg-gray-100"
                     />
                   </div>
                   <div className="sm:col-span-2 lg:col-span-3">
                     <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-                      Complete Address
+                      Complete Address *
                     </label>
                     <input
+                      required={!p.existing_customer_id}
                       disabled={Boolean(p.existing_customer_id)}
                       value={p.complete_address}
                       onChange={(e) =>

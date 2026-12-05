@@ -173,16 +173,69 @@ export const cbCustomerParticipantSchema = z
     customer_type: z.enum(["Buyer", "Seller"]).default("Buyer"),
   })
   .superRefine((val, ctx) => {
-    const panErr = validateOptionalPan(val.pan_number);
+    const isExisting = Boolean(val.existing_customer_id);
+    if (isExisting) {
+      const panErr = validateOptionalPan(val.pan_number);
+      if (panErr) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: panErr, path: ["pan_number"] });
+      }
+      const aadhaarErr = validateOptionalAadhaar(val.aadhaar_number);
+      if (aadhaarErr) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: aadhaarErr,
+          path: ["aadhaar_number"],
+        });
+      }
+      return;
+    }
+
+    if (!val.father_husband_name || val.father_husband_name.trim().length < 2) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Father / Husband Name is required",
+        path: ["father_husband_name"],
+      });
+    }
+    const phoneDigits = val.phone_number.replace(/\D/g, "");
+    if (phoneDigits.length < 10) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Valid 10-digit Phone Number is required",
+        path: ["phone_number"],
+      });
+    }
+    if (!val.email_id || !val.email_id.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Email ID is required",
+        path: ["email_id"],
+      });
+    }
+    const panErr = validateRequiredPan(val.pan_number, false);
     if (panErr) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: panErr, path: ["pan_number"] });
     }
-    const aadhaarErr = validateOptionalAadhaar(val.aadhaar_number);
+    const aadhaarErr = validateRequiredAadhaar(val.aadhaar_number, false);
     if (aadhaarErr) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: aadhaarErr,
         path: ["aadhaar_number"],
+      });
+    }
+    const hasStructAddr = Boolean(
+      val.address_line1?.trim() &&
+        val.city?.trim() &&
+        val.state?.trim() &&
+        val.pincode?.trim()
+    );
+    const hasFullAddr = Boolean(val.complete_address && val.complete_address.trim().length >= 5);
+    if (!hasStructAddr && !hasFullAddr) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Complete Address is required",
+        path: ["complete_address"],
       });
     }
   });
