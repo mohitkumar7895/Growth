@@ -14,6 +14,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  FileText,
   Filter,
   Plus,
   RefreshCw,
@@ -27,6 +28,7 @@ import {
 } from "lucide-react";
 import SearchableSelect from "@/components/customerBank/SearchableSelect";
 import { useCustomerDataBank } from "@/context/CustomerDataBankContext";
+import { readAdminCacheJson } from "@/lib/adminCache";
 import type {
   CustomerBankMasterRow,
   CustomerBankProperty,
@@ -153,13 +155,25 @@ function CustomersMasterContent() {
     dealStatus: initialStatus,
   });
 
+  const initialCustomersCache =
+    !initialDealCode && initialStatus === "All"
+      ? readAdminCacheJson<{
+          rows?: CustomerBankMasterRow[];
+          pagination?: { total?: number; totalPages?: number };
+        }>("/api/customer/data/bank/customers?page=1&pageSize=25&sortBy=deal_code&sortDir=desc")
+      : null;
+
   const [projectUnits, setProjectUnits] = useState<CustomerBankProperty[]>([]);
-  const [rows, setRows] = useState<CustomerBankMasterRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [rows, setRows] = useState<CustomerBankMasterRow[]>(
+    () => initialCustomersCache?.rows || []
+  );
+  const [loading, setLoading] = useState(() => !initialCustomersCache?.rows);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
-  const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
+  const [total, setTotal] = useState(() => initialCustomersCache?.pagination?.total || 0);
+  const [totalPages, setTotalPages] = useState(
+    () => initialCustomersCache?.pagination?.totalPages || 1
+  );
   const [sortBy, setSortBy] = useState("deal_code");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
 
@@ -245,7 +259,7 @@ function CustomersMasterContent() {
   );
 
   const fetchRows = useCallback(async () => {
-    setLoading(true);
+    setLoading((prev) => (rows.length === 0 ? true : prev));
     try {
       const qs = buildFilterQuery(appliedFilters, {
         page: String(page),
@@ -253,7 +267,7 @@ function CustomersMasterContent() {
         sortBy,
         sortDir,
       });
-      const res = await fetch(`/api/customer/data/bank/customers?${qs}`, { cache: "no-store" });
+      const res = await fetch(`/api/customer/data/bank/customers?${qs}`);
       const data = await res.json();
       if (!res.ok) {
         notify(data.error || "Failed to load Master Data", "error");
@@ -1249,6 +1263,15 @@ function CustomersMasterContent() {
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </Link>
+                          <a
+                            href={`/api/customer/data/bank/customers/${row.customer_id}/pdf`}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Download Customer 360 PDF"
+                            className="rounded-lg p-1.5 text-slate-600 hover:bg-emerald-50 hover:text-[#164B34]"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                          </a>
                           {can("customer_bank.edit") && (
                             <Link
                               href={`/customer/data/bank/edit/${row.customer_id}`}
@@ -1332,6 +1355,14 @@ function CustomersMasterContent() {
               >
                 View
               </Link>
+              <a
+                href={`/api/customer/data/bank/customers/${row.customer_id}/pdf`}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-lg bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-[#164B34]"
+              >
+                PDF
+              </a>
               {can("customer_bank.edit") && (
                 <Link
                   href={`/customer/data/bank/edit/${row.customer_id}`}

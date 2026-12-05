@@ -3,12 +3,23 @@
 import React, { useEffect, useState } from "react";
 import { Plus, Save, Edit3, Trash2, Building2, Home, Search } from "lucide-react";
 import { useCustomerDataBank } from "@/context/CustomerDataBankContext";
+import { readAdminCacheJson } from "@/lib/adminCache";
 import type { CustomerBankProject, CustomerBankProperty } from "@/types/customerBank";
 
 export default function CustomerDataBankProjectsPage() {
   const { can, dropdowns, refreshReferenceData, notify } = useCustomerDataBank();
-  const [projects, setProjects] = useState<CustomerBankProject[]>([]);
-  const [properties, setProperties] = useState<CustomerBankProperty[]>([]);
+  const [projects, setProjects] = useState<CustomerBankProject[]>(
+    () =>
+      readAdminCacheJson<{ projects?: CustomerBankProject[] }>(
+        "/api/customer/data/bank/projects?q="
+      )?.projects || []
+  );
+  const [properties, setProperties] = useState<CustomerBankProperty[]>(
+    () =>
+      readAdminCacheJson<{ properties?: CustomerBankProperty[] }>(
+        "/api/customer/data/bank/properties?projectId=All&q="
+      )?.properties || []
+  );
   const [selectedProjectId, setSelectedProjectId] = useState<string>("All");
   const [searchQ, setSearchQ] = useState("");
   const [registerView, setRegisterView] = useState(false);

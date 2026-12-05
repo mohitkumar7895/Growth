@@ -52,7 +52,7 @@ export interface DealPdfPayload {
   dealStatus: string;
   createdAt: string;
   remarks: string;
-  salesPersons: Array<{ code: string; name: string; phone?: string | null }>;
+  salesPersons: Array<{ code: string; name: string; phone?: string | null; email?: string | null }>;
   participants: Array<{
     role: string;
     code: string;
@@ -169,8 +169,10 @@ export function generateDealSummaryPdf(payload: DealPdfPayload): Buffer {
     payload.salesPersons.forEach((sp, idx) => {
       drawKeyValue(
         `Sales Person ${idx + 1}`,
-        `${sp.code} — ${sp.name}${sp.phone ? ` (${sp.phone})` : ""}`
+        `${sp.code} — ${sp.name}`
       );
+      drawKeyValue("   Phone Number", sp.phone || "—");
+      drawKeyValue("   Email ID", sp.email || "—");
     });
   }
 
@@ -179,19 +181,21 @@ export function generateDealSummaryPdf(payload: DealPdfPayload): Buffer {
     drawKeyValue("Participants", "No buyers/sellers linked yet");
   } else {
     payload.participants.forEach((p, idx) => {
-      ensureSpace(46);
+      ensureSpace(64);
       drawKeyValue(
         `${idx + 1}. ${p.role}`,
-        `${p.name} (${p.code}) | Ph: ${p.phone}${p.email ? ` | Email: ${p.email}` : ""}`
+        `${p.name} (${p.code})`
       );
+      drawKeyValue("   Phone Number", p.phone || "—");
+      drawKeyValue("   Email ID", p.email || "—");
       if (p.panMasked || p.aadhaarMasked) {
         drawKeyValue(
-          "KYC Details",
+          "   KYC Details",
           `PAN: ${p.panMasked || "—"} | Aadhaar: ${p.aadhaarMasked || "—"}`
         );
       }
       if (p.address) {
-        drawKeyValue("Address", p.address);
+        drawKeyValue("   Address", p.address);
       }
     });
   }

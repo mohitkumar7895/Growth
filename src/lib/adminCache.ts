@@ -15,9 +15,9 @@ interface CacheEntry {
   ts: number;
 }
 
-const CACHE_TTL_MS = 120_000;
-const STALE_REVALIDATE_MS = 30_000;
-const MAX_CONCURRENT_PREFETCH = 2;
+const CACHE_TTL_MS = 180_000;
+const STALE_REVALIDATE_MS = 45_000;
+const MAX_CONCURRENT_PREFETCH = 4;
 
 const cache = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<CacheEntry>>();

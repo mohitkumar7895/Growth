@@ -30,7 +30,7 @@ export interface AdminSessionUser {
   sessionVersion: number;
 }
 
-const ADMIN_AUTH_CACHE_TTL_MS = 45_000;
+const ADMIN_AUTH_CACHE_TTL_MS = 120_000;
 declare global {
   // eslint-disable-next-line no-var
   var adminAuthCache: Map<number, { user: AdminSessionUser; expiresAt: number }> | undefined;

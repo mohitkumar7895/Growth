@@ -937,7 +937,7 @@ export async function getCustomerBankDropdowns(activeOnly = true) {
   return { options: rows, grouped };
 }
 
-const BOOTSTRAP_CACHE_TTL_MS = 60_000;
+const BOOTSTRAP_CACHE_TTL_MS = 180_000;
 
 export function invalidateServerCustomerBankCache(): void {
   globalThis.cbBootstrapCache = undefined;

@@ -525,6 +525,15 @@ function DealsRegistryContent() {
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </button>
+                        <a
+                          href={`/api/customer/data/bank/deals/${d.id}/pdf`}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Download Deal Summary PDF"
+                          className="rounded-lg bg-[#F6F7F2] p-1.5 text-[#164B34] hover:bg-[#164B34] hover:text-white"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                        </a>
                         {can("customer_bank.edit") && (
                           <button
                             type="button"

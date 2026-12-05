@@ -25,9 +25,12 @@ export default async function CustomerDataBankLayout({
   const isPublicForm = pathname.startsWith("/customer/data/bank/form/");
   const isLogin = pathname === "/customer/data/bank/login";
 
-  const [admin, settings] = await Promise.all([
+  const [admin, settings, boot] = await Promise.all([
     getCurrentCustomerBankUser(),
     getWebsiteSettings(),
+    !isLogin && !isPublicForm
+      ? getServerCustomerBankBootstrap().catch(() => null)
+      : Promise.resolve(null),
   ]);
 
   if (!admin && !isLogin && !isPublicForm && pathname.startsWith("/customer/data/bank")) {
@@ -53,18 +56,14 @@ export default async function CustomerDataBankLayout({
     );
   }
 
-  let initialDropdowns: Record<string, CustomerBankDropdownOption[]> | undefined;
-  let initialProjects: CustomerBankProject[] | undefined;
-
-  if (admin && !isLogin && !isPublicForm && !admin.mustChangePassword) {
-    try {
-      const boot = await getServerCustomerBankBootstrap();
-      initialDropdowns = boot.dropdowns as unknown as Record<string, CustomerBankDropdownOption[]>;
-      initialProjects = boot.projects as unknown as CustomerBankProject[];
-    } catch {
-      // Fallback to client refresh cleanly
-    }
-  }
+  const initialDropdowns =
+    admin && !isLogin && !isPublicForm && !admin.mustChangePassword && boot
+      ? (boot.dropdowns as unknown as Record<string, CustomerBankDropdownOption[]>)
+      : undefined;
+  const initialProjects =
+    admin && !isLogin && !isPublicForm && !admin.mustChangePassword && boot
+      ? (boot.projects as unknown as CustomerBankProject[])
+      : undefined;
 
   return (
     <CustomerBankShell

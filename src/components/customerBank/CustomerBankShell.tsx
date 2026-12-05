@@ -221,12 +221,20 @@ function InnerShell({
     if (user.mustChangePassword) return;
     installAdminFetchCache();
 
-    // Gently warm only top core APIs after initial render settles; other tabs warm on hover
+    // Warm sidebar routes + core APIs immediately after initial render so clicks open in ~0ms
     const apiTimer = setTimeout(() => {
+      for (const link of visibleLinks) {
+        router.prefetch(link.href);
+        for (const apiUrl of link.apiUrls) {
+          prefetchAdminApi(apiUrl);
+        }
+      }
       prefetchAdminApi("/api/customer/data/bank/deals?");
       prefetchAdminApi("/api/customer/data/bank/profiles/clients?q=");
       prefetchAdminApi("/api/customer/data/bank/profiles/sales-persons?activeOnly=1");
-    }, 350);
+      prefetchAdminApi("/api/customer/data/bank/projects?q=");
+      prefetchAdminApi("/api/customer/data/bank/properties?projectId=All&q=");
+    }, 150);
 
     return () => {
       clearTimeout(apiTimer);

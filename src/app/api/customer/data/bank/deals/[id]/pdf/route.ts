@@ -58,7 +58,7 @@ export async function GET(
         [dealId]
       ),
       query<Record<string, unknown>>(
-        `SELECT sp.sales_person_code, sp.name, sp.phone_number
+        `SELECT sp.sales_person_code, sp.name, sp.phone_number, sp.email_id
          FROM customer_bank_deal_sales_persons dsp
          JOIN customer_bank_sales_persons sp ON sp.id = dsp.sales_person_id
          WHERE dsp.deal_id = ?
@@ -88,6 +88,7 @@ export async function GET(
         code: String(sp.sales_person_code),
         name: String(sp.name),
         phone: sp.phone_number ? String(sp.phone_number) : null,
+        email: sp.email_id ? String(sp.email_id) : null,
       })),
       participants: participants.map((p) => {
         const panFull =
