@@ -14,10 +14,8 @@ import {
   X,
   BriefcaseBusiness,
   Building2,
-  Eye,
   Edit3,
   Camera,
-  CheckCircle2,
   User,
   FileText,
   Clock,
@@ -128,24 +126,7 @@ export default function CustomerDataBankAddPage() {
   const [custLookupQ, setCustLookupQ] = useState("");
   const [custLookupResults, setCustLookupResults] = useState<LookupCustomer[]>([]);
 
-  const [savingStep1, setSavingStep1] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-
-  // Recently saved Step 1 Deal banner + Eye preview
-  const [savedStep1Deal, setSavedStep1Deal] = useState<{
-    dealId: number;
-    dealCode: string;
-    projectName: string;
-    unitNumber: string;
-    propertyType: string;
-    size: string;
-    dealType: string;
-    dealDate: string;
-    dealStatus: string;
-    details: string;
-    photoUrls: string[];
-  } | null>(null);
-  const [eyePreviewOpen, setEyePreviewOpen] = useState(false);
 
   // Load deals list for "Existing Deal" auto-fill mode
   const reloadDealsList = () => {
@@ -516,67 +497,6 @@ export default function CustomerDataBankAddPage() {
     }
   };
 
-  // Save Step 1 Deal & Property Information directly into Deals Registry
-  const handleSaveStep1Only = async () => {
-    if (!projectNameInput.trim()) {
-      notify("Please enter Project Name first.", "error");
-      return;
-    }
-    if (!unitNumberInput.trim()) {
-      notify("Please enter Unit Number first.", "error");
-      return;
-    }
-    if (!dealForm.complete_property_details.trim()) {
-      notify("Please enter Complete Property Details.", "error");
-      return;
-    }
-
-    setSavingStep1(true);
-    try {
-      const payload = {
-        existing_deal_id: null,
-        project_id: selectedProjectId ? Number(selectedProjectId) : null,
-        property_id: selectedPropertyId ? Number(selectedPropertyId) : null,
-        project_name: projectNameInput.trim(),
-        unit_number: unitNumberInput.trim(),
-        ...dealForm,
-        customers: [],
-      };
-      const res = await fetch("/api/customer/data/bank/deals", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const d = await res.json();
-      if (!res.ok) {
-        notify(d.error || "Unable to save deal", "error");
-        return;
-      }
-
-      setSavedStep1Deal({
-        dealId: Number(d.dealId),
-        dealCode: String(d.dealCode),
-        projectName: projectNameInput.trim(),
-        unitNumber: unitNumberInput.trim(),
-        propertyType: dealForm.property_type,
-        size: dealForm.property_size
-          ? `${dealForm.property_size} ${dealForm.property_size_unit}`
-          : "—",
-        dealType: dealForm.deal_type,
-        dealDate: dealForm.deal_date || "Pending",
-        dealStatus: dealForm.deal_status,
-        details: dealForm.complete_property_details.trim(),
-        photoUrls: [...dealForm.photo_urls],
-      });
-      notify(`Deal ${d.dealCode} saved directly to Deals Registry!`);
-      await refreshReferenceData();
-      reloadDealsList();
-      if (selectedProjectId) reloadUnitsForProject(selectedProjectId);
-    } finally {
-      setSavingStep1(false);
-    }
-  };
-
   const addExistingCustomerRow = (c: LookupCustomer) => {
     if (
       participants.some(
@@ -639,8 +559,8 @@ export default function CustomerDataBankAddPage() {
       (p) => p.customer_name.trim() !== "" || p.phone_number.trim() !== "" || p.existing_customer_id
     );
 
-    if (dealMode === "existing" && activeParticipants.length === 0) {
-      notify("Please add at least one Buyer or Seller to attach to the selected deal.", "error");
+    if (activeParticipants.length === 0) {
+      notify("Please add at least one Buyer or Seller before saving the deal.", "error");
       return;
     }
 
@@ -719,40 +639,6 @@ export default function CustomerDataBankAddPage() {
 
   return (
     <form onSubmit={handleSubmitAll} className="mx-auto max-w-6xl space-y-6">
-      {/* Step 1 Saved Deal Confirmation Bar with Eye Button */}
-      {savedStep1Deal && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 px-5 py-4 shadow-sm">
-          <div className="flex items-center gap-3">
-            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-700" />
-            <div>
-              <p className="text-sm font-bold text-[#0C3323]">
-                Deal {savedStep1Deal.dealCode} saved to Deals Registry!
-              </p>
-              <p className="text-xs text-emerald-800">
-                {savedStep1Deal.projectName} · Unit {savedStep1Deal.unitNumber} ·{" "}
-                {savedStep1Deal.dealStatus}
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setEyePreviewOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#164B34] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0C3323]"
-            >
-              <Eye className="h-3.5 w-3.5 text-[#E0C796]" />
-              Eye View Deal
-            </button>
-            <Link
-              href={`/customer/data/bank/deals`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#164B34]/30 bg-white px-3.5 py-2 text-xs font-semibold text-[#164B34] hover:bg-[#F6F7F2]"
-            >
-              Open Deals Registry
-            </Link>
-          </div>
-        </div>
-      )}
-
       {/* Step 1: Deal Mode & Property Information */}
       <section className="rounded-2xl border border-[#164B34]/15 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-100 pb-4">
@@ -763,7 +649,7 @@ export default function CustomerDataBankAddPage() {
                 Step 1 · Deal &amp; Property Information
               </h2>
               <p className="text-xs text-gray-500">
-                Enter Project Name &amp; Unit Number directly, upload deal photos, and save straight to Deals Registry (Step 2 customers optional).
+                Enter Project Name &amp; Unit Number, upload property photos, then add Buyers, Sellers, and Sales Persons below.
               </p>
             </div>
           </div>
@@ -1094,7 +980,7 @@ export default function CustomerDataBankAddPage() {
               </div>
             )}
 
-            {/* Deal / Property Photos Upload + Step 1 Direct Save */}
+            {/* Deal / Property Photos Upload */}
             <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#164B34]/12 bg-[#F6F7F2]/60 p-4">
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-3">
@@ -1133,20 +1019,6 @@ export default function CustomerDataBankAddPage() {
                   ))}
                 </div>
               </div>
-
-              <button
-                type="button"
-                disabled={savingStep1}
-                onClick={() => void handleSaveStep1Only()}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#0C3323] px-5 py-2.5 text-xs font-semibold text-[#E0C796] shadow hover:bg-[#164B34] disabled:opacity-50"
-              >
-                {savingStep1 ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Save className="h-3.5 w-3.5" />
-                )}
-                Save Deal to Registry (Step 1)
-              </button>
             </div>
           </div>
         )}
@@ -1194,10 +1066,14 @@ export default function CustomerDataBankAddPage() {
         <div className="mt-5 space-y-5">
           {participants.length === 0 ? (
             <p className="rounded-xl border border-dashed py-6 text-center text-xs text-gray-500">
-              No buyers or sellers added yet — you can save just the Deal from Step 1, or click Add Buyer / Add Seller above.
+              No buyers or sellers added yet — click Add Buyer, Add Seller, or Add Existing Customer above.
             </p>
           ) : (
-            participants.map((p, idx) => (
+            participants.map((p, idx) => {
+              const roleNumber = participants
+                .slice(0, idx + 1)
+                .filter((item) => item.customer_type === p.customer_type).length;
+              return (
               <div
                 key={p.uid}
                 className="rounded-xl border border-[#164B34]/15 bg-[#F6F7F2]/60 p-5"
@@ -1211,7 +1087,7 @@ export default function CustomerDataBankAddPage() {
                           : "bg-amber-600 text-white"
                       }`}
                     >
-                      {p.customer_type} #{idx + 1}
+                      {p.customer_type.toUpperCase()} {roleNumber}
                     </span>
                     <span className="font-mono text-xs font-semibold text-gray-600">
                       {p.customer_code ? `Existing: ${p.customer_code}` : "Customer ID: Auto (GR-CUSID-XXX)"}
@@ -1290,10 +1166,10 @@ export default function CustomerDataBankAddPage() {
                       disabled={Boolean(p.existing_customer_id)}
                       value={p.customer_name}
                       onChange={(e) =>
-                        updateParticipant(p.uid, { customer_name: e.target.value })
+                        updateParticipant(p.uid, { customer_name: e.target.value.toUpperCase() })
                       }
-                      placeholder="Full Name"
-                      className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm disabled:bg-gray-100"
+                      placeholder="FULL NAME IN CAPITALS"
+                      className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm uppercase disabled:bg-gray-100"
                     />
                   </div>
                   <div>
@@ -1304,10 +1180,12 @@ export default function CustomerDataBankAddPage() {
                       disabled={Boolean(p.existing_customer_id)}
                       value={p.father_husband_name}
                       onChange={(e) =>
-                        updateParticipant(p.uid, { father_husband_name: e.target.value })
+                        updateParticipant(p.uid, {
+                          father_husband_name: e.target.value.toUpperCase(),
+                        })
                       }
-                      placeholder="Father / Husband Name"
-                      className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm disabled:bg-gray-100"
+                      placeholder="FATHER / HUSBAND NAME"
+                      className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm uppercase disabled:bg-gray-100"
                     />
                   </div>
                   <div>
@@ -1333,14 +1211,16 @@ export default function CustomerDataBankAddPage() {
                       type="email"
                       disabled={Boolean(p.existing_customer_id)}
                       value={p.email_id}
-                      onChange={(e) => updateParticipant(p.uid, { email_id: e.target.value })}
+                      onChange={(e) =>
+                        updateParticipant(p.uid, { email_id: e.target.value.toLowerCase() })
+                      }
                       placeholder="name@example.com"
-                      className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm disabled:bg-gray-100"
+                      className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm lowercase disabled:bg-gray-100"
                     />
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-                      PAN Number (Encrypted at Rest)
+                      PAN Number
                     </label>
                     <input
                       disabled={Boolean(p.existing_customer_id)}
@@ -1349,22 +1229,24 @@ export default function CustomerDataBankAddPage() {
                         updateParticipant(p.uid, { pan_number: e.target.value.toUpperCase() })
                       }
                       maxLength={10}
-                      placeholder="ABCDE1234F (optional)"
+                      placeholder="ABCDE1234F"
                       className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-sm uppercase disabled:bg-gray-100"
                     />
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-                      Aadhaar No. (Last 4 Digits Preferred · Optional)
+                      Aadhaar No. (12 Digits)
                     </label>
                     <input
                       disabled={Boolean(p.existing_customer_id)}
                       value={p.aadhaar_number}
                       onChange={(e) =>
-                        updateParticipant(p.uid, { aadhaar_number: e.target.value })
+                        updateParticipant(p.uid, {
+                          aadhaar_number: e.target.value.replace(/\D/g, "").slice(0, 12),
+                        })
                       }
-                      maxLength={14}
-                      placeholder="XXXX XXXX 9995 or last 4 digits"
+                      maxLength={12}
+                      placeholder="12-digit Aadhaar Number"
                       className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-sm disabled:bg-gray-100"
                     />
                   </div>
@@ -1376,15 +1258,18 @@ export default function CustomerDataBankAddPage() {
                       disabled={Boolean(p.existing_customer_id)}
                       value={p.complete_address}
                       onChange={(e) =>
-                        updateParticipant(p.uid, { complete_address: e.target.value })
+                        updateParticipant(p.uid, {
+                          complete_address: e.target.value.toUpperCase(),
+                        })
                       }
-                      placeholder="Flat / House No., Sector, City, State, PIN Code"
-                      className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm disabled:bg-gray-100"
+                      placeholder="FLAT / HOUSE NO., SECTOR, CITY, STATE, PIN CODE"
+                      className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm uppercase disabled:bg-gray-100"
                     />
                   </div>
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
 
@@ -1650,80 +1535,6 @@ export default function CustomerDataBankAddPage() {
               >
                 Save Unit Changes
               </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Eye View Modal for Newly Saved Step 1 Deal */}
-      {eyePreviewOpen && savedStep1Deal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
-          <div className="w-full max-w-xl rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b pb-3">
-              <div>
-                <p className="font-mono text-xs font-bold text-[#C6A66C]">
-                  {savedStep1Deal.dealCode}
-                </p>
-                <h3 className="font-editorial text-2xl font-semibold text-[#0C3323]">
-                  {savedStep1Deal.projectName} · Unit {savedStep1Deal.unitNumber}
-                </h3>
-              </div>
-              <button type="button" onClick={() => setEyePreviewOpen(false)}>
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-[#F6F7F2] p-4 text-xs">
-              <div>
-                <span className="block text-[10px] text-gray-500">Property Type</span>
-                <strong>{savedStep1Deal.propertyType}</strong>
-              </div>
-              <div>
-                <span className="block text-[10px] text-gray-500">Size</span>
-                <strong>{savedStep1Deal.size}</strong>
-              </div>
-              <div>
-                <span className="block text-[10px] text-gray-500">Deal Type &amp; Status</span>
-                <strong>
-                  {savedStep1Deal.dealType} · {savedStep1Deal.dealStatus}
-                </strong>
-              </div>
-              <div>
-                <span className="block text-[10px] text-gray-500">ATS Date</span>
-                <strong>{savedStep1Deal.dealDate}</strong>
-              </div>
-              <div className="col-span-2 border-t border-gray-200 pt-2">
-                <span className="block text-[10px] text-gray-500">Complete Property Details</span>
-                <p className="mt-0.5 text-gray-800">{savedStep1Deal.details}</p>
-              </div>
-            </div>
-            {savedStep1Deal.photoUrls.length > 0 && (
-              <div className="mt-4 flex flex-wrap gap-2">
-                {savedStep1Deal.photoUrls.map((url, idx) => (
-                  <a key={idx} href={url} target="_blank" rel="noreferrer">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={url}
-                      alt={`Deal photo ${idx + 1}`}
-                      className="h-16 w-16 rounded-lg border object-cover"
-                    />
-                  </a>
-                ))}
-              </div>
-            )}
-            <div className="mt-5 flex justify-end gap-2 border-t pt-4">
-              <button
-                type="button"
-                onClick={() => setEyePreviewOpen(false)}
-                className="rounded-lg border px-4 py-2 text-xs font-semibold"
-              >
-                Close
-              </button>
-              <Link
-                href="/customer/data/bank/deals"
-                className="rounded-lg bg-[#164B34] px-4 py-2 text-xs font-semibold text-white"
-              >
-                Open Deals Registry
-              </Link>
             </div>
           </div>
         </div>

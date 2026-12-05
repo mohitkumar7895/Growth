@@ -615,11 +615,10 @@ function CustomersMasterContent() {
       case "customer_type":
         return (
           <span
-            className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-              row.customer_type === "Buyer"
-                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                : "bg-amber-50 text-amber-800 border border-amber-200"
-            }`}
+            className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${row.customer_type === "Buyer"
+              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+              : "bg-amber-50 text-amber-800 border border-amber-200"
+              }`}
           >
             {row.customer_type}
           </span>
@@ -691,22 +690,20 @@ function CustomersMasterContent() {
             <button
               type="button"
               onClick={() => setViewMode("compact")}
-              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                viewMode === "compact"
-                  ? "bg-[#164B34] text-white shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
+              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition ${viewMode === "compact"
+                ? "bg-[#164B34] text-white shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
+                }`}
             >
               Compact View
             </button>
             <button
               type="button"
               onClick={() => setViewMode("full")}
-              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                viewMode === "full"
-                  ? "bg-[#164B34] text-white shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
+              className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition ${viewMode === "full"
+                ? "bg-[#164B34] text-white shadow-sm"
+                : "text-slate-600 hover:text-slate-900"
+                }`}
             >
               Complete 18 Columns
             </button>
@@ -767,11 +764,10 @@ function CustomersMasterContent() {
           <button
             type="button"
             onClick={() => setShowFilterSheet((v) => !v)}
-            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-              showFilterSheet || activeFilterCount > 0
-                ? "border-[#164B34] bg-[#164B34]/8 text-[#164B34]"
-                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${showFilterSheet || activeFilterCount > 0
+              ? "border-[#164B34] bg-[#164B34]/8 text-[#164B34]"
+              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
             Excel Filter Sheet
@@ -1167,9 +1163,8 @@ function CustomersMasterContent() {
                     key={col.key}
                     style={{ minWidth: col.minWidth }}
                     onClick={() => toggleSort(col.sortKey)}
-                    className={`whitespace-nowrap px-3 py-3 text-[11px] font-bold uppercase tracking-wider text-[#F4E6C3] ${
-                      col.sortKey ? "cursor-pointer hover:bg-[#0C3323]" : ""
-                    }`}
+                    className={`whitespace-nowrap px-3 py-3 text-[11px] font-bold uppercase tracking-wider text-[#F4E6C3] ${col.sortKey ? "cursor-pointer hover:bg-[#0C3323]" : ""
+                      }`}
                   >
                     <span className="inline-flex items-center gap-1">
                       {col.label}
@@ -1211,9 +1206,8 @@ function CustomersMasterContent() {
                   return (
                     <tr
                       key={row.deal_customer_id}
-                      className={`group transition hover:bg-emerald-50/40 ${
-                        row.is_archived ? "opacity-60 bg-slate-50" : "bg-white"
-                      }`}
+                      className={`group transition hover:bg-emerald-50/40 ${row.is_archived ? "opacity-60 bg-slate-50" : "bg-white"
+                        }`}
                     >
                       <td className="sticky left-0 z-10 bg-inherit px-3 py-2.5">
                         <input
@@ -1236,11 +1230,10 @@ function CustomersMasterContent() {
                               onClick={() => handleRevealSensitive(row.customer_id)}
                               disabled={revealingCustomerId === row.customer_id}
                               title={isRevealed ? "Hide PAN/Aadhaar" : "Reveal PAN/Aadhaar (Audited)"}
-                              className={`cursor-pointer rounded-lg p-1.5 transition ${
-                                isRevealed
-                                  ? "bg-amber-100 text-amber-800"
-                                  : "text-slate-500 hover:bg-slate-100 hover:text-[#164B34]"
-                              }`}
+                              className={`cursor-pointer rounded-lg p-1.5 transition ${isRevealed
+                                ? "bg-amber-100 text-amber-800"
+                                : "text-slate-500 hover:bg-slate-100 hover:text-[#164B34]"
+                                }`}
                             >
                               {isRevealed ? (
                                 <EyeOff className="h-3.5 w-3.5" />

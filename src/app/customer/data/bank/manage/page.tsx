@@ -291,13 +291,13 @@ export default function DeleteMarkInactivePage() {
                       <td className="px-4 py-3 text-right">
                         <div className="flex justify-end gap-1.5">
                           <Link
-                            href="/customer/data/bank/projects"
+                            href="/customer/data/bank/projects?view=register"
                             className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold text-[#164B34]"
                           >
                             <Eye className="h-3 w-3" /> View
                           </Link>
                           <Link
-                            href="/customer/data/bank/projects"
+                            href={`/customer/data/bank/projects?editProjectId=${p.id}`}
                             className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold text-[#0C3323]"
                           >
                             <Edit3 className="h-3 w-3" /> Edit
@@ -368,13 +368,13 @@ export default function DeleteMarkInactivePage() {
                       <td className="px-4 py-3 text-right">
                         <div className="flex justify-end gap-1.5">
                           <Link
-                            href="/customer/data/bank/projects"
+                            href="/customer/data/bank/projects?view=register"
                             className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold text-[#164B34]"
                           >
                             <Eye className="h-3 w-3" /> View
                           </Link>
                           <Link
-                            href="/customer/data/bank/projects"
+                            href={`/customer/data/bank/projects?editUnitId=${u.id}`}
                             className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold text-[#0C3323]"
                           >
                             <Edit3 className="h-3 w-3" /> Edit
@@ -595,13 +595,13 @@ export default function DeleteMarkInactivePage() {
                     <td className="px-4 py-3 text-right">
                       <div className="flex justify-end gap-1.5">
                         <Link
-                          href="/customer/data/bank/profiles/sales-persons"
+                          href={`/customer/data/bank/profiles/sales-persons/${sp.id}`}
                           className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold text-[#164B34]"
                         >
                           <Eye className="h-3 w-3" /> View
                         </Link>
                         <Link
-                          href="/customer/data/bank/profiles/sales-persons"
+                          href={`/customer/data/bank/profiles/sales-persons?editId=${sp.id}`}
                           className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold text-[#0C3323]"
                         >
                           <Edit3 className="h-3 w-3" /> Edit

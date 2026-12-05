@@ -371,18 +371,31 @@ export default function CustomerDataBankEditPage() {
                 ))}
               </select>
               <div>
-                <input
-                  list="edit-district-options"
-                  value={form.district}
-                  onChange={(e) => setForm({ ...form, district: e.target.value.toUpperCase() })}
-                  placeholder="District"
-                  className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm uppercase"
-                />
-                <datalist id="edit-district-options">
-                  {districtOptions.map((dt) => (
-                    <option key={dt} value={dt} />
-                  ))}
-                </datalist>
+                {districtOptions.length > 0 ? (
+                  <select
+                    required
+                    value={form.district}
+                    onChange={(e) => setForm({ ...form, district: e.target.value.toUpperCase() })}
+                    className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm uppercase"
+                  >
+                    <option value="">SELECT DISTRICT *</option>
+                    {Array.from(new Set([...districtOptions, ...(form.district ? [form.district] : [])])).map(
+                      (dt) => (
+                        <option key={dt} value={dt}>
+                          {dt}
+                        </option>
+                      )
+                    )}
+                  </select>
+                ) : (
+                  <input
+                    required
+                    value={form.district}
+                    onChange={(e) => setForm({ ...form, district: e.target.value.toUpperCase() })}
+                    placeholder="District *"
+                    className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm uppercase"
+                  />
+                )}
               </div>
               <div>
                 <input

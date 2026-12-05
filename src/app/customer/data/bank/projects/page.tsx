@@ -11,6 +11,7 @@ export default function CustomerDataBankProjectsPage() {
   const [properties, setProperties] = useState<CustomerBankProperty[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("All");
   const [searchQ, setSearchQ] = useState("");
+  const [registerView, setRegisterView] = useState(false);
 
   const [projForm, setProjForm] = useState({
     id: 0,
@@ -34,7 +35,10 @@ export default function CustomerDataBankProjectsPage() {
     is_active: 1,
   });
 
-  const loadData = async () => {
+  const loadData = async (): Promise<{
+    projects: CustomerBankProject[];
+    properties: CustomerBankProperty[];
+  }> => {
     const [pRes, uRes] = await Promise.all([
       fetch(`/api/customer/data/bank/projects?q=${encodeURIComponent(searchQ)}`),
       fetch(
@@ -43,21 +47,62 @@ export default function CustomerDataBankProjectsPage() {
         )}`
       ),
     ]);
+    let loadedProjects: CustomerBankProject[] = [];
+    let loadedProps: CustomerBankProperty[] = [];
     if (pRes.ok) {
       const pd = await pRes.json();
-      setProjects(pd.projects || []);
+      loadedProjects = pd.projects || [];
+      setProjects(loadedProjects);
       if (unitForm.project_id === 0 && pd.projects?.length > 0) {
         setUnitForm((prev) => ({ ...prev, project_id: pd.projects[0].id }));
       }
     }
     if (uRes.ok) {
       const ud = await uRes.json();
-      setProperties(ud.properties || []);
+      loadedProps = ud.properties || [];
+      setProperties(loadedProps);
     }
+    return { projects: loadedProjects, properties: loadedProps };
   };
 
   useEffect(() => {
-    void loadData();
+    void loadData().then((loaded) => {
+      if (typeof window === "undefined" || !loaded) return;
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.get("view") === "register") setRegisterView(true);
+      const editProjId = Number(qs.get("editProjectId") || 0);
+      const editUnitId = Number(qs.get("editUnitId") || 0);
+      if (editProjId > 0) {
+        const p = loaded.projects.find((x) => x.id === editProjId);
+        if (p) {
+          setProjForm({
+            id: p.id,
+            project_name: p.project_name,
+            developer_name: p.developer_name || "",
+            location: p.location || "",
+            sector: p.sector || "",
+            full_address: p.full_address || "",
+            is_active: p.is_active,
+          });
+        }
+      }
+      if (editUnitId > 0) {
+        const u = loaded.properties.find((x) => x.id === editUnitId);
+        if (u) {
+          setUnitForm({
+            id: u.id,
+            project_id: u.project_id,
+            unit_number: u.unit_number,
+            tower_floor: u.tower_floor || "",
+            property_type: u.property_type,
+            size_value: u.size_value || "",
+            size_unit: u.size_unit || "Sq. Ft.",
+            complete_property_details: u.complete_property_details,
+            is_active: u.is_active,
+          });
+        }
+      }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProjectId]);
 
@@ -159,6 +204,19 @@ export default function CustomerDataBankProjectsPage() {
 
   return (
     <div className="space-y-6">
+      {registerView && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C6A66C]/40 bg-[#0C3323] p-5 text-white shadow-sm">
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-widest text-[#E0C796]">
+              Display &amp; Modify · Property &amp; Unit Register
+            </span>
+            <h2 className="font-editorial text-2xl font-semibold">
+              Property &amp; Unit Master Register ({projects.length} Projects · {properties.length} Units)
+            </h2>
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#164B34]/12 bg-white p-4 shadow-sm">
         <div className="flex flex-1 items-center gap-2 rounded-lg border border-gray-200 bg-[#F6F7F2] px-3 py-2 sm:max-w-sm">
           <Search className="h-4 w-4 text-gray-400" />

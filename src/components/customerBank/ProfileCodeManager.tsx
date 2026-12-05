@@ -4,21 +4,25 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Camera,
-  CheckCircle2,
-  Copy,
   Edit3,
   Eye,
   Loader2,
   Plus,
   Search,
-  Share2,
-  ShieldAlert,
   Trash2,
   User,
-  X,
 } from "lucide-react";
 import { useCustomerDataBank } from "@/context/CustomerDataBankContext";
 import { readAdminCacheJson } from "@/lib/adminCache";
+import {
+  COUNTRY_CODES,
+  INDIA_CITIES_SUGGESTIONS,
+  INDIA_STATES_LIST,
+  INDIA_STATE_DISTRICTS,
+  joinPhoneParts,
+  lookupIndianPincode,
+  splitPhoneParts,
+} from "@/lib/indiaLocations";
 
 export interface ProfileRecord {
   id: number;
@@ -51,7 +55,8 @@ const EMPTY_FORM = {
   id: 0,
   name: "",
   father_husband_name: "",
-  phone_number: "",
+  country_code: "+91",
+  phone_local: "",
   email_id: "",
   gender: "Male",
   date_of_birth: "",
@@ -89,40 +94,33 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
   const [saving, setSaving] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
-  // Send Form Link modal
-  const [linkModalTarget, setLinkModalTarget] = useState<{
-    id: number | null;
-    code: string;
-    name: string;
-  } | null>(null);
-  const [linkOpts, setLinkOpts] = useState({
-    expiry_hours: 72,
-    require_otp: false,
-    collect_pan: true,
-    collect_aadhaar: true,
-    notes: "",
-  });
-  const [generatedLink, setGeneratedLink] = useState<{
-    formUrl: string;
-    whatsappUrl: string;
-  } | null>(null);
-  const [generatingLink, setGeneratingLink] = useState(false);
-
-  const loadRecords = async () => {
+  const loadRecords = async (): Promise<ProfileRecord[]> => {
     setLoading(true);
     try {
       const res = await fetch(`${apiBase}?q=${encodeURIComponent(searchQ)}`, { cache: "no-store" });
       if (res.ok) {
         const d = await res.json();
-        setRecords(isClient ? d.clients || [] : d.salesPersons || []);
+        const list: ProfileRecord[] = (isClient ? d.clients : d.salesPersons) || [];
+        setRecords(list);
+        return list;
       }
+      return [];
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    void loadRecords();
+    const editIdParam =
+      typeof window !== "undefined"
+        ? Number(new URLSearchParams(window.location.search).get("editId") || 0)
+        : 0;
+    void loadRecords().then((list) => {
+      if (editIdParam > 0) {
+        const matched = list.find((r) => r.id === editIdParam);
+        if (matched) startEdit(matched);
+      }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -147,27 +145,21 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
     }
   };
 
-  const handleRevealForEdit = async (id: number) => {
-    const res = await fetch(apiBase, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "revealSensitive", id }),
-    });
-    const d = await res.json();
-    if (!res.ok) {
-      notify(d.error || "Permission required to reveal PAN/Aadhaar", "error");
-      return;
-    }
-    setForm((prev) => ({
-      ...prev,
-      pan_number: d.pan || "",
-      aadhaar_number: d.aadhaar || "",
-    }));
-    notify("Unmasked PAN & Aadhaar loaded (access audited)", "info");
-  };
-
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const combinedPhone = joinPhoneParts(form.country_code, form.phone_local);
+    if (form.phone_local.replace(/\D/g, "").length !== 10) {
+      notify("Phone number must be exactly 10 digits.", "error");
+      return;
+    }
+    if (!form.father_husband_name.trim()) {
+      notify("Father / Husband Name is required.", "error");
+      return;
+    }
+    if (!form.district.trim()) {
+      notify("District is required.", "error");
+      return;
+    }
     setSaving(true);
     try {
       const res = await fetch(apiBase, {
@@ -175,21 +167,21 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: form.id || undefined,
-          name: form.name,
-          father_husband_name: form.father_husband_name || null,
-          phone_number: form.phone_number,
-          email_id: form.email_id,
+          name: form.name.trim().toUpperCase(),
+          father_husband_name: form.father_husband_name.trim().toUpperCase(),
+          phone_number: combinedPhone,
+          email_id: form.email_id.trim().toLowerCase(),
           gender: form.gender,
           date_of_birth: form.date_of_birth,
-          pan_number: form.pan_number,
-          aadhaar_number: form.aadhaar_number || null,
-          address_line1: form.address_line1,
-          address_line2: form.address_line2 || null,
-          address_line3: form.address_line3 || null,
-          city: form.city,
-          district: form.district || null,
-          state: form.state,
-          pincode: form.pincode,
+          pan_number: form.pan_number.trim().toUpperCase(),
+          aadhaar_number: form.aadhaar_number.replace(/\D/g, ""),
+          address_line1: form.address_line1.trim().toUpperCase(),
+          address_line2: form.address_line2 ? form.address_line2.trim().toUpperCase() : null,
+          address_line3: form.address_line3 ? form.address_line3.trim().toUpperCase() : null,
+          city: form.city.trim().toUpperCase(),
+          district: form.district.trim().toUpperCase(),
+          state: form.state.trim().toUpperCase(),
+          pincode: form.pincode.replace(/\D/g, ""),
           photo_url: form.photo_url || null,
           is_active: 1,
         }),
@@ -209,61 +201,60 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
   };
 
   const startEdit = (r: ProfileRecord) => {
+    const phoneParts = splitPhoneParts(r.phone_number);
     setForm({
       id: r.id,
-      name: (isClient ? r.customer_name : r.name) || "",
-      father_husband_name: r.father_husband_name || "",
-      phone_number: r.phone_number || "",
-      email_id: r.email_id || "",
+      name: ((isClient ? r.customer_name : r.name) || "").toUpperCase(),
+      father_husband_name: (r.father_husband_name || "").toUpperCase(),
+      country_code: phoneParts.countryCode,
+      phone_local: phoneParts.localPhone,
+      email_id: (r.email_id || "").toLowerCase(),
       gender: r.gender || "Male",
       date_of_birth: r.date_of_birth ? String(r.date_of_birth).slice(0, 10) : "",
-      pan_number: r.pan_masked || "",
-      aadhaar_number: r.aadhaar_last4 || r.aadhaar_masked || "",
-      address_line1: r.address_line1 || r.complete_address || "",
-      address_line2: r.address_line2 || "",
-      address_line3: r.address_line3 || "",
-      city: r.city || "",
-      district: r.district || "",
-      state: r.state || "",
-      pincode: r.pincode || "",
+      pan_number: (r.pan_masked || "").toUpperCase(),
+      aadhaar_number: (r.aadhaar_masked || "").replace(/\D/g, ""),
+      address_line1: (r.address_line1 || r.complete_address || "").toUpperCase(),
+      address_line2: (r.address_line2 || "").toUpperCase(),
+      address_line3: (r.address_line3 || "").toUpperCase(),
+      city: (r.city || "").toUpperCase(),
+      district: (r.district || "").toUpperCase(),
+      state: (r.state || "").toUpperCase(),
+      pincode: (r.pincode || "").replace(/\D/g, ""),
       photo_url: r.photo_url || "",
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleGenerateLink = async () => {
-    if (!linkModalTarget) return;
-    setGeneratingLink(true);
-    try {
-      const res = await fetch("/api/customer/data/bank/links", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          target_type: mode,
-          customer_id: isClient ? linkModalTarget.id : null,
-          sales_person_id: !isClient ? linkModalTarget.id : null,
-          expiry_hours: linkOpts.expiry_hours,
-          require_otp: linkOpts.require_otp,
-          collect_pan: linkOpts.collect_pan,
-          collect_aadhaar: linkOpts.collect_aadhaar,
-          notes: linkOpts.notes || `${singularTitle} KYC Link`,
-        }),
+  const districtOptions = Array.from(
+    new Set([
+      ...(form.state && INDIA_STATE_DISTRICTS[form.state] ? INDIA_STATE_DISTRICTS[form.state] : []),
+      ...(form.district ? [form.district] : []),
+    ])
+  );
+
+  const stateOptions = Array.from(
+    new Set([...INDIA_STATES_LIST, ...(form.state ? [form.state] : [])])
+  );
+
+  const handlePincodeChange = (raw: string) => {
+    const pin = raw.replace(/\D/g, "").slice(0, 6);
+    setForm((prev) => ({ ...prev, pincode: pin }));
+    if (pin.length === 6) {
+      void lookupIndianPincode(pin).then((geo) => {
+        if (!geo) return;
+        setForm((prev) => ({
+          ...prev,
+          state: geo.state || prev.state,
+          district: geo.district || prev.district,
+          city: prev.city || geo.city,
+        }));
       });
-      const d = await res.json();
-      if (!res.ok) {
-        notify(d.error || "Failed to generate link", "error");
-        return;
-      }
-      setGeneratedLink({ formUrl: d.formUrl, whatsappUrl: d.whatsappUrl });
-      notify("Secure KYC form link generated!");
-    } finally {
-      setGeneratingLink(false);
     }
   };
 
   return (
     <div className="space-y-6">
-      {/* Header + Quick Link to Send */}
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#164B34]/15 bg-white p-5 shadow-sm">
         <div>
           <span className="text-[11px] font-bold uppercase tracking-widest text-[#C6A66C]">
@@ -273,25 +264,9 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
             {singularTitle} Master Creation
           </h2>
           <p className="text-xs text-gray-500">
-            PAN numbers are AES-256-GCM encrypted at rest; Aadhaar prefers last 4 digits (optional).
+            All data captured in CAPITAL LETTERS (except Email ID). Full KYC visible to authorized staff.
           </p>
         </div>
-        {can("customer_bank.links.manage") && (
-          <button
-            type="button"
-            onClick={() => {
-              setLinkModalTarget({
-                id: null,
-                code: `New ${singularTitle}`,
-                name: `Blank Registration Form`,
-              });
-              setGeneratedLink(null);
-            }}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#0C3323] px-4 py-2.5 text-xs font-semibold text-[#E0C796] shadow-sm hover:bg-[#164B34]"
-          >
-            <Share2 className="h-3.5 w-3.5" /> Link to Send (New {singularTitle})
-          </button>
-        )}
       </div>
 
       {/* Create / Edit Profile Form */}
@@ -305,15 +280,6 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
               {form.id ? `Edit ${singularTitle}` : `Create New ${singularTitle}`}
             </h3>
             <div className="flex items-center gap-2">
-              {form.id > 0 && can("customer_bank.sensitive.view") && (
-                <button
-                  type="button"
-                  onClick={() => void handleRevealForEdit(form.id)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900"
-                >
-                  <ShieldAlert className="h-3.5 w-3.5" /> Reveal PAN / Aadhaar
-                </button>
-              )}
               {form.id > 0 && (
                 <button
                   type="button"
@@ -378,31 +344,57 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
               <input
                 required
                 value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-xs"
+                onChange={(e) => setForm({ ...form, name: e.target.value.toUpperCase() })}
+                placeholder="FULL NAME IN CAPITALS"
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-xs uppercase"
               />
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-                Father / Husband Name
-              </label>
-              <input
-                value={form.father_husband_name}
-                onChange={(e) => setForm({ ...form, father_husband_name: e.target.value })}
-                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-xs"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-                Phone Number *
+                Father / Husband Name *
               </label>
               <input
                 required
-                value={form.phone_number}
-                onChange={(e) => setForm({ ...form, phone_number: e.target.value })}
-                placeholder="+91 98XXXXXXXX"
-                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-xs"
+                value={form.father_husband_name}
+                onChange={(e) =>
+                  setForm({ ...form, father_husband_name: e.target.value.toUpperCase() })
+                }
+                placeholder="FATHER / HUSBAND NAME"
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-xs uppercase"
               />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#164B34]">
+                Phone Number * (Country + 10 Digits)
+              </label>
+              <div className="flex gap-1.5">
+                <select
+                  value={form.country_code}
+                  onChange={(e) => setForm({ ...form, country_code: e.target.value })}
+                  className="w-24 shrink-0 rounded-lg border border-gray-200 bg-white px-2 py-2 text-xs font-semibold"
+                >
+                  {COUNTRY_CODES.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  required
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={form.phone_local}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      phone_local: e.target.value.replace(/\D/g, "").slice(0, 10),
+                    })
+                  }
+                  placeholder="98XXXXXXXX"
+                  className="w-full rounded-lg border border-gray-200 px-3 py-2 font-mono text-xs"
+                />
+              </div>
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#164B34]">Email ID *</label>
@@ -410,8 +402,9 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
                 type="email"
                 required
                 value={form.email_id}
-                onChange={(e) => setForm({ ...form, email_id: e.target.value })}
-                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-xs"
+                onChange={(e) => setForm({ ...form, email_id: e.target.value.toLowerCase() })}
+                placeholder="name@example.com"
+                className="w-full rounded-lg border border-gray-200 px-3 py-2 text-xs lowercase"
               />
             </div>
             <div>
@@ -441,10 +434,11 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-                PAN Number * (Encrypted at Rest)
+                PAN Number *
               </label>
               <input
                 required
+                maxLength={10}
                 value={form.pan_number}
                 onChange={(e) => setForm({ ...form, pan_number: e.target.value.toUpperCase() })}
                 placeholder="ABCDE1234F"
@@ -453,12 +447,20 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#164B34]">
-                Aadhaar No. (Last 4 Digits Preferred · Optional)
+                Aadhaar No. * (12 Digits)
               </label>
               <input
+                required
+                inputMode="numeric"
+                maxLength={12}
                 value={form.aadhaar_number}
-                onChange={(e) => setForm({ ...form, aadhaar_number: e.target.value })}
-                placeholder="1234 or 12-digit"
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    aadhaar_number: e.target.value.replace(/\D/g, "").slice(0, 12),
+                  })
+                }
+                placeholder="12-digit Aadhaar Number"
                 className="w-full rounded-lg border border-gray-200 px-3 py-2 font-mono text-xs"
               />
             </div>
@@ -467,7 +469,7 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
           {/* Structured Complete Address */}
           <div className="mt-5 rounded-xl border border-[#164B34]/12 bg-[#F6F7F2]/60 p-4">
             <p className="mb-3 text-xs font-bold uppercase tracking-wider text-[#164B34]">
-              Complete Address *
+              Complete Address * (Uppercase)
             </p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="lg:col-span-2">
@@ -477,9 +479,11 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
                 <input
                   required
                   value={form.address_line1}
-                  onChange={(e) => setForm({ ...form, address_line1: e.target.value })}
-                  placeholder="House / Flat / Plot No., Street"
-                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs"
+                  onChange={(e) =>
+                    setForm({ ...form, address_line1: e.target.value.toUpperCase() })
+                  }
+                  placeholder="HOUSE / FLAT / PLOT NO., STREET"
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs uppercase"
                 />
               </div>
               <div>
@@ -488,9 +492,11 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
                 </label>
                 <input
                   value={form.address_line2}
-                  onChange={(e) => setForm({ ...form, address_line2: e.target.value })}
-                  placeholder="Sector / Locality"
-                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs"
+                  onChange={(e) =>
+                    setForm({ ...form, address_line2: e.target.value.toUpperCase() })
+                  }
+                  placeholder="SECTOR / LOCALITY"
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs uppercase"
                 />
               </div>
               <div>
@@ -499,38 +505,88 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
                 </label>
                 <input
                   value={form.address_line3}
-                  onChange={(e) => setForm({ ...form, address_line3: e.target.value })}
-                  placeholder="Landmark"
-                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs"
+                  onChange={(e) =>
+                    setForm({ ...form, address_line3: e.target.value.toUpperCase() })
+                  }
+                  placeholder="LANDMARK"
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs uppercase"
                 />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-gray-700">
+                  State *
+                </label>
+                <select
+                  required
+                  value={form.state}
+                  onChange={(e) => {
+                    const nextState = e.target.value.toUpperCase();
+                    const nextDistricts = INDIA_STATE_DISTRICTS[nextState] || [];
+                    setForm({
+                      ...form,
+                      state: nextState,
+                      district: nextDistricts.includes(form.district) ? form.district : "",
+                    });
+                  }}
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs uppercase"
+                >
+                  <option value="">SELECT STATE *</option>
+                  {stateOptions.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-gray-700">
+                  District *
+                </label>
+                {districtOptions.length > 0 ? (
+                  <select
+                    required
+                    value={form.district}
+                    onChange={(e) =>
+                      setForm({ ...form, district: e.target.value.toUpperCase() })
+                    }
+                    className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs uppercase"
+                  >
+                    <option value="">SELECT DISTRICT *</option>
+                    {districtOptions.map((dist) => (
+                      <option key={dist} value={dist}>
+                        {dist}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    required
+                    value={form.district}
+                    onChange={(e) =>
+                      setForm({ ...form, district: e.target.value.toUpperCase() })
+                    }
+                    placeholder="ENTER DISTRICT *"
+                    className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs uppercase"
+                  />
+                )}
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-gray-700">City *</label>
                 <input
                   required
+                  list="cb-profile-city-suggestions"
                   value={form.city}
-                  onChange={(e) => setForm({ ...form, city: e.target.value })}
-                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs"
+                  onChange={(e) => setForm({ ...form, city: e.target.value.toUpperCase() })}
+                  placeholder="SELECT OR TYPE CITY *"
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs uppercase"
                 />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-gray-700">
-                  District
-                </label>
-                <input
-                  value={form.district}
-                  onChange={(e) => setForm({ ...form, district: e.target.value })}
-                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-gray-700">State *</label>
-                <input
-                  required
-                  value={form.state}
-                  onChange={(e) => setForm({ ...form, state: e.target.value })}
-                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs"
-                />
+                <datalist id="cb-profile-city-suggestions">
+                  {Array.from(
+                    new Set([...(form.district ? [form.district] : []), ...INDIA_CITIES_SUGGESTIONS])
+                  ).map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-gray-700">
@@ -538,9 +594,12 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
                 </label>
                 <input
                   required
+                  inputMode="numeric"
+                  maxLength={6}
                   value={form.pincode}
-                  onChange={(e) => setForm({ ...form, pincode: e.target.value })}
-                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs"
+                  onChange={(e) => handlePincodeChange(e.target.value)}
+                  placeholder="201301"
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 font-mono text-xs"
                 />
               </div>
             </div>
@@ -659,24 +718,25 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
                       </td>
                       <td className="px-4 py-3">
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            r.is_active ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700"
-                          }`}
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${r.is_active ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700"
+                            }`}
                         >
                           {r.is_active ? "Active" : "Inactive"}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex justify-end gap-1.5">
-                          {isClient && (
-                            <Link
-                              href={`/customer/data/bank/view/${r.id}`}
-                              title="Customer 360 View"
-                              className="rounded-lg bg-[#F6F7F2] p-1.5 text-[#164B34] hover:bg-[#164B34] hover:text-white"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                            </Link>
-                          )}
+                          <Link
+                            href={
+                              isClient
+                                ? `/customer/data/bank/view/${r.id}`
+                                : `/customer/data/bank/profiles/sales-persons/${r.id}`
+                            }
+                            title={isClient ? "Customer 360 View" : "Sales Person 360 View"}
+                            className="rounded-lg bg-[#F6F7F2] p-1.5 text-[#164B34] hover:bg-[#164B34] hover:text-white"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </Link>
                           {can("customer_bank.edit") && (
                             <button
                               type="button"
@@ -685,19 +745,6 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
                               className="rounded-lg bg-[#F6F7F2] p-1.5 text-[#0C3323] hover:bg-[#C6A66C]/30"
                             >
                               <Edit3 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                          {can("customer_bank.links.manage") && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setLinkModalTarget({ id: r.id, code, name: displayName });
-                                setGeneratedLink(null);
-                              }}
-                              title="Send KYC Form Link"
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#164B34] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0C3323]"
-                            >
-                              <Share2 className="h-3 w-3 text-[#E0C796]" /> Link to Send
                             </button>
                           )}
                         </div>
@@ -710,115 +757,6 @@ export default function ProfileCodeManager({ mode }: { mode: "client" | "sales_p
           </table>
         </div>
       </div>
-
-      {/* Send Link Modal */}
-      {linkModalTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between border-b pb-3">
-              <div>
-                <p className="font-mono text-xs font-bold text-[#C6A66C]">{linkModalTarget.code}</p>
-                <h3 className="font-editorial text-xl font-semibold text-[#0C3323]">
-                  Send {singularTitle} Form Link
-                </h3>
-                <p className="text-xs text-gray-500">{linkModalTarget.name}</p>
-              </div>
-              <button type="button" onClick={() => setLinkModalTarget(null)}>
-                <X className="h-5 w-5 text-gray-400" />
-              </button>
-            </div>
-
-            {!generatedLink ? (
-              <div className="mt-4 space-y-3 text-xs">
-                <div>
-                  <label className="mb-1 block font-semibold text-[#164B34]">Link Expiry (Hours)</label>
-                  <select
-                    value={linkOpts.expiry_hours}
-                    onChange={(e) => setLinkOpts({ ...linkOpts, expiry_hours: Number(e.target.value) })}
-                    className="w-full rounded-lg border px-3 py-2"
-                  >
-                    <option value={24}>24 Hours</option>
-                    <option value={72}>72 Hours (3 Days)</option>
-                    <option value={168}>7 Days</option>
-                    <option value={720}>30 Days</option>
-                  </select>
-                </div>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={linkOpts.collect_pan}
-                    onChange={(e) => setLinkOpts({ ...linkOpts, collect_pan: e.target.checked })}
-                  />
-                  <span>Collect PAN Number (Encrypted at Rest)</span>
-                </label>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={linkOpts.collect_aadhaar}
-                    onChange={(e) => setLinkOpts({ ...linkOpts, collect_aadhaar: e.target.checked })}
-                  />
-                  <span>Collect Aadhaar (Last 4 Digits / Optional)</span>
-                </label>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={linkOpts.require_otp}
-                    onChange={(e) => setLinkOpts({ ...linkOpts, require_otp: e.target.checked })}
-                  />
-                  <span>Require Email/Mobile OTP Verification</span>
-                </label>
-                <div>
-                  <label className="mb-1 block font-semibold text-[#164B34]">Notes</label>
-                  <input
-                    value={linkOpts.notes}
-                    onChange={(e) => setLinkOpts({ ...linkOpts, notes: e.target.value })}
-                    placeholder="Optional note..."
-                    className="w-full rounded-lg border px-3 py-2"
-                  />
-                </div>
-                <button
-                  type="button"
-                  disabled={generatingLink}
-                  onClick={() => void handleGenerateLink()}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#164B34] py-2.5 text-xs font-semibold text-white hover:bg-[#0C3323]"
-                >
-                  {generatingLink ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                  Generate Secure Link
-                </button>
-              </div>
-            ) : (
-              <div className="mt-4 space-y-3 text-xs">
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-900">
-                  <CheckCircle2 className="mb-1 inline h-4 w-4 text-emerald-600" /> Secure link ready to share!
-                </div>
-                <div className="break-all rounded-lg border bg-[#F6F7F2] p-3 font-mono text-[11px]">
-                  {generatedLink.formUrl}
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(generatedLink.formUrl);
-                      notify("Copied link!");
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 font-semibold text-[#0C3323]"
-                  >
-                    <Copy className="h-3.5 w-3.5" /> Copy Link
-                  </button>
-                  <a
-                    href={generatedLink.whatsappUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 font-semibold text-white"
-                  >
-                    Share WhatsApp
-                  </a>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

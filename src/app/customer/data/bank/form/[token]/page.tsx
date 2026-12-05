@@ -14,6 +14,14 @@ import {
   Camera,
   User,
 } from "lucide-react";
+import {
+  COUNTRY_CODES,
+  INDIA_CITIES_SUGGESTIONS,
+  INDIA_STATES_LIST,
+  INDIA_STATE_DISTRICTS,
+  joinPhoneParts,
+  lookupIndianPincode,
+} from "@/lib/indiaLocations";
 
 interface ClientLinkPayload {
   valid: boolean;
@@ -51,6 +59,8 @@ export default function PublicClientBankFormPage() {
     referenceCode?: string | null;
   } | null>(null);
 
+  const [countryCode, setCountryCode] = useState("+91");
+  const [phoneLocal, setPhoneLocal] = useState("");
   const [form, setForm] = useState({
     customer_name: "",
     father_husband_name: "",
@@ -129,8 +139,8 @@ export default function PublicClientBankFormPage() {
   }, [token]);
 
   const handleSendOtp = async () => {
-    if (!form.phone_number.trim() && !form.email_id.trim()) {
-      setError("Please enter your mobile number or email ID before requesting OTP.");
+    if (!form.email_id.trim()) {
+      setError("Please enter your Email ID before requesting Email OTP.");
       return;
     }
     setError(null);
@@ -141,8 +151,7 @@ export default function PublicClientBankFormPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "send",
-          phone: form.phone_number,
-          email: form.email_id,
+          email: form.email_id.trim().toLowerCase(),
         }),
       });
       const d = await res.json();
@@ -165,8 +174,7 @@ export default function PublicClientBankFormPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "verify",
-          phone: form.phone_number,
-          email: form.email_id,
+          email: form.email_id.trim().toLowerCase(),
           otp,
         }),
       });
@@ -182,11 +190,58 @@ export default function PublicClientBankFormPage() {
     }
   };
 
+  const handlePincodeChange = (raw: string) => {
+    const pin = raw.replace(/\D/g, "").slice(0, 6);
+    setForm((prev) => ({ ...prev, pincode: pin }));
+    if (pin.length === 6) {
+      void lookupIndianPincode(pin).then((geo) => {
+        if (!geo) return;
+        setForm((prev) => ({
+          ...prev,
+          state: geo.state || prev.state,
+          district: geo.district || prev.district,
+          city: prev.city || geo.city,
+        }));
+      });
+    }
+  };
+
+  const districtOptions = Array.from(
+    new Set([
+      ...(form.state && INDIA_STATE_DISTRICTS[form.state] ? INDIA_STATE_DISTRICTS[form.state] : []),
+      ...(form.district ? [form.district] : []),
+    ])
+  );
+
+  const stateOptions = Array.from(
+    new Set([...INDIA_STATES_LIST, ...(form.state ? [form.state] : [])])
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (phoneLocal.replace(/\D/g, "").length !== 10) {
+      setError("Please enter a valid 10-digit phone number.");
+      return;
+    }
+    if (!form.father_husband_name.trim()) {
+      setError("Father / Husband Name is required.");
+      return;
+    }
+    if (!form.district.trim()) {
+      setError("District is required.");
+      return;
+    }
+    if (form.pan_number.trim().length !== 10) {
+      setError("PAN Number must be 10 characters (e.g. ABCDE1234F).");
+      return;
+    }
+    if (form.aadhaar_number.replace(/\D/g, "").length !== 12) {
+      setError("Aadhaar Number must be exact 12 digits.");
+      return;
+    }
     if (linkData?.requireOtp && !otpVerified) {
-      setError("Please complete OTP verification before submitting.");
+      setError("Please complete Email OTP verification before submitting.");
       return;
     }
     if (!form.consent_given) {
@@ -195,11 +250,25 @@ export default function PublicClientBankFormPage() {
     }
     setSubmitting(true);
     try {
+      const combinedPhone = joinPhoneParts(countryCode, phoneLocal);
       const res = await fetch(`/api/customer/data/bank/form/${encodeURIComponent(token)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...form,
+          customer_name: form.customer_name.trim().toUpperCase(),
+          father_husband_name: form.father_husband_name.trim().toUpperCase(),
+          phone_number: combinedPhone,
+          email_id: form.email_id.trim().toLowerCase(),
+          pan_number: form.pan_number.trim().toUpperCase(),
+          aadhaar_number: form.aadhaar_number.replace(/\D/g, ""),
+          address_line1: form.address_line1.trim().toUpperCase(),
+          address_line2: form.address_line2.trim().toUpperCase(),
+          address_line3: form.address_line3.trim().toUpperCase(),
+          city: form.city.trim().toUpperCase(),
+          district: form.district.trim().toUpperCase(),
+          state: form.state.trim().toUpperCase(),
+          pincode: form.pincode.replace(/\D/g, ""),
           otp_verification_token: otpToken || undefined,
         }),
       });
@@ -351,7 +420,7 @@ export default function PublicClientBankFormPage() {
                   </>
                 ) : (
                   <p className="mt-2.5 text-xs text-gray-600">
-                    Please complete your verified identity and contact details below. All PAN &amp; Aadhaar information is encrypted at rest.
+                    Please complete all mandatory KYC details in CAPITAL LETTERS (except Email ID).
                   </p>
                 )}
               </div>
@@ -397,36 +466,56 @@ export default function PublicClientBankFormPage() {
                     <input
                       required
                       value={form.customer_name}
-                      onChange={(e) => setForm({ ...form, customer_name: e.target.value })}
-                      placeholder="Enter your full legal name"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-2.5 text-sm outline-none focus:border-[#164B34]"
+                      onChange={(e) =>
+                        setForm({ ...form, customer_name: e.target.value.toUpperCase() })
+                      }
+                      placeholder="ENTER FULL LEGAL NAME IN CAPITALS"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-2.5 text-sm uppercase outline-none focus:border-[#164B34]"
                     />
                   </div>
                   <div>
                     <label className="mb-1.5 block text-[11px] font-bold text-[#536258]">
-                      Father / Husband Name
+                      Father / Husband Name *
                     </label>
                     <input
+                      required
                       value={form.father_husband_name}
                       onChange={(e) =>
-                        setForm({ ...form, father_husband_name: e.target.value })
+                        setForm({ ...form, father_husband_name: e.target.value.toUpperCase() })
                       }
-                      placeholder="Father or Husband name"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-2.5 text-sm outline-none focus:border-[#164B34]"
+                      placeholder="FATHER OR HUSBAND NAME"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-2.5 text-sm uppercase outline-none focus:border-[#164B34]"
                     />
                   </div>
                   <div>
                     <label className="mb-1.5 block text-[11px] font-bold text-[#536258]">
-                      Phone Number *
+                      Phone Number * (Country Code + 10 Digits)
                     </label>
-                    <input
-                      type="tel"
-                      required
-                      value={form.phone_number}
-                      onChange={(e) => setForm({ ...form, phone_number: e.target.value })}
-                      placeholder="+91 98XXXXXXXX"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-2.5 text-sm outline-none focus:border-[#164B34]"
-                    />
+                    <div className="flex gap-2">
+                      <select
+                        value={countryCode}
+                        onChange={(e) => setCountryCode(e.target.value)}
+                        className="w-28 shrink-0 rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-2.5 py-2.5 text-xs font-bold outline-none focus:border-[#164B34]"
+                      >
+                        {COUNTRY_CODES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={10}
+                        required
+                        value={phoneLocal}
+                        onChange={(e) =>
+                          setPhoneLocal(e.target.value.replace(/\D/g, "").slice(0, 10))
+                        }
+                        placeholder="98XXXXXXXX (10 digits)"
+                        className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-2.5 font-mono text-sm outline-none focus:border-[#164B34]"
+                      />
+                    </div>
                   </div>
                   <div>
                     <label className="mb-1.5 block text-[11px] font-bold text-[#536258]">
@@ -436,9 +525,11 @@ export default function PublicClientBankFormPage() {
                       type="email"
                       required
                       value={form.email_id}
-                      onChange={(e) => setForm({ ...form, email_id: e.target.value })}
+                      onChange={(e) =>
+                        setForm({ ...form, email_id: e.target.value.toLowerCase() })
+                      }
                       placeholder="name@example.com"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-2.5 text-sm outline-none focus:border-[#164B34]"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-2.5 text-sm lowercase outline-none focus:border-[#164B34]"
                     />
                   </div>
                   <div>
@@ -473,7 +564,7 @@ export default function PublicClientBankFormPage() {
                 {linkData.requireOtp && (
                   <div className="rounded-xl border border-[#164B34]/15 bg-[#f8fbf7] p-4">
                     <p className="text-xs font-bold text-[#0C3323]">
-                      Mobile / Email OTP Verification Required
+                      Email OTP Verification Required
                     </p>
                     <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
                       <input
@@ -524,86 +615,139 @@ export default function PublicClientBankFormPage() {
                     <input
                       required
                       value={form.address_line1}
-                      onChange={(e) => setForm({ ...form, address_line1: e.target.value })}
-                      placeholder="Address Line 1 * (Flat / House / Street)"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm sm:col-span-2"
+                      onChange={(e) =>
+                        setForm({ ...form, address_line1: e.target.value.toUpperCase() })
+                      }
+                      placeholder="ADDRESS LINE 1 * (FLAT / HOUSE / STREET)"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm uppercase sm:col-span-2"
                     />
                     <input
                       value={form.address_line2}
-                      onChange={(e) => setForm({ ...form, address_line2: e.target.value })}
-                      placeholder="Address Line 2 (Sector / Area)"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm"
+                      onChange={(e) =>
+                        setForm({ ...form, address_line2: e.target.value.toUpperCase() })
+                      }
+                      placeholder="ADDRESS LINE 2 (SECTOR / AREA)"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm uppercase"
                     />
                     <input
                       value={form.address_line3}
-                      onChange={(e) => setForm({ ...form, address_line3: e.target.value })}
-                      placeholder="Address Line 3 (Landmark)"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm"
+                      onChange={(e) =>
+                        setForm({ ...form, address_line3: e.target.value.toUpperCase() })
+                      }
+                      placeholder="ADDRESS LINE 3 (LANDMARK)"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm uppercase"
                     />
-                    <input
-                      required
-                      value={form.city}
-                      onChange={(e) => setForm({ ...form, city: e.target.value })}
-                      placeholder="City *"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={form.district}
-                      onChange={(e) => setForm({ ...form, district: e.target.value })}
-                      placeholder="District"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm"
-                    />
-                    <input
+                    <select
                       required
                       value={form.state}
-                      onChange={(e) => setForm({ ...form, state: e.target.value })}
-                      placeholder="State *"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm"
-                    />
+                      onChange={(e) => {
+                        const nextState = e.target.value.toUpperCase();
+                        const nextDistricts = INDIA_STATE_DISTRICTS[nextState] || [];
+                        setForm({
+                          ...form,
+                          state: nextState,
+                          district: nextDistricts.includes(form.district) ? form.district : "",
+                        });
+                      }}
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm uppercase"
+                    >
+                      <option value="">SELECT STATE *</option>
+                      {stateOptions.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
+                    {districtOptions.length > 0 ? (
+                      <select
+                        required
+                        value={form.district}
+                        onChange={(e) =>
+                          setForm({ ...form, district: e.target.value.toUpperCase() })
+                        }
+                        className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm uppercase"
+                      >
+                        <option value="">SELECT DISTRICT *</option>
+                        {districtOptions.map((dist) => (
+                          <option key={dist} value={dist}>
+                            {dist}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        required
+                        value={form.district}
+                        onChange={(e) =>
+                          setForm({ ...form, district: e.target.value.toUpperCase() })
+                        }
+                        placeholder="DISTRICT *"
+                        className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm uppercase"
+                      />
+                    )}
                     <input
                       required
+                      list="cb-form-city-suggestions"
+                      value={form.city}
+                      onChange={(e) => setForm({ ...form, city: e.target.value.toUpperCase() })}
+                      placeholder="CITY * (SELECT OR TYPE)"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm uppercase"
+                    />
+                    <datalist id="cb-form-city-suggestions">
+                      {Array.from(
+                        new Set([...(form.district ? [form.district] : []), ...INDIA_CITIES_SUGGESTIONS])
+                      ).map((c) => (
+                        <option key={c} value={c} />
+                      ))}
+                    </datalist>
+                    <input
+                      required
+                      inputMode="numeric"
+                      maxLength={6}
                       value={form.pincode}
-                      onChange={(e) => setForm({ ...form, pincode: e.target.value })}
-                      placeholder="Pincode *"
-                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 text-sm"
+                      onChange={(e) => handlePincodeChange(e.target.value)}
+                      placeholder="PINCODE * (6 DIGITS)"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-white px-3 py-2 font-mono text-sm"
                     />
                   </div>
                 </div>
 
-                {(linkData.collectPan || linkData.collectAadhaar) && (
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    {linkData.collectPan && (
-                      <div>
-                        <label className="mb-1.5 block text-[11px] font-bold text-[#536258]">
-                          PAN Number (Encrypted · Optional unless requested)
-                        </label>
-                        <input
-                          value={form.pan_number}
-                          onChange={(e) =>
-                            setForm({ ...form, pan_number: e.target.value.toUpperCase() })
-                          }
-                          maxLength={10}
-                          placeholder="ABCDE1234F"
-                          className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-3 font-mono text-sm uppercase outline-none focus:border-[#164B34]"
-                        />
-                      </div>
-                    )}
-                    {linkData.collectAadhaar && (
-                      <div>
-                        <label className="mb-1.5 block text-[11px] font-bold text-[#536258]">
-                          Aadhaar Number (Prefer Last 4 Digits · Optional)
-                        </label>
-                        <input
-                          value={form.aadhaar_number}
-                          onChange={(e) => setForm({ ...form, aadhaar_number: e.target.value })}
-                          maxLength={14}
-                          placeholder="Last 4 digits or 12 digits (if required)"
-                          className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-3 font-mono text-sm outline-none focus:border-[#164B34]"
-                        />
-                      </div>
-                    )}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-bold text-[#536258]">
+                      PAN Number *
+                    </label>
+                    <input
+                      required
+                      value={form.pan_number}
+                      onChange={(e) =>
+                        setForm({ ...form, pan_number: e.target.value.toUpperCase() })
+                      }
+                      maxLength={10}
+                      placeholder="ABCDE1234F"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-3 font-mono text-sm uppercase outline-none focus:border-[#164B34]"
+                    />
                   </div>
-                )}
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-bold text-[#536258]">
+                      Aadhaar Number * (12 Digits)
+                    </label>
+                    <input
+                      required
+                      inputMode="numeric"
+                      value={form.aadhaar_number}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          aadhaar_number: e.target.value.replace(/\D/g, "").slice(0, 12),
+                        })
+                      }
+                      maxLength={12}
+                      placeholder="12-digit Aadhaar Number"
+                      className="w-full rounded-[11px] border border-[#dce5dc] bg-[#fcfdfb] px-3.5 py-3 font-mono text-sm outline-none focus:border-[#164B34]"
+                    />
+                  </div>
+                </div>
 
                 <label className="flex items-start gap-2.5 rounded-xl border border-[#164B34]/15 bg-[#F6F7F2] p-3.5 text-xs text-gray-700">
                   <input
@@ -631,7 +775,7 @@ export default function PublicClientBankFormPage() {
                 <div className="flex flex-col-reverse items-center justify-between gap-3 pt-2 sm:flex-row">
                   <span className="inline-flex items-center gap-1.5 text-[11px] text-gray-500">
                     <Lock className="h-3.5 w-3.5 text-[#164B34]" />
-                    End-to-end encrypted &amp; masked storage
+                    End-to-end encrypted &amp; verified KYC storage
                   </span>
                   <button
                     type="submit"

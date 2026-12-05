@@ -106,11 +106,11 @@ export const cbProfileSchema = z
     is_active: z.coerce.number().int().min(0).max(1).default(1),
   })
   .superRefine((val, ctx) => {
-    const panErr = validateRequiredPan(val.pan_number, true);
+    const panErr = validateRequiredPan(val.pan_number, Boolean(val.id));
     if (panErr) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: panErr, path: ["pan_number"] });
     }
-    const aadhaarErr = validateRequiredAadhaar(val.aadhaar_number, true);
+    const aadhaarErr = validateRequiredAadhaar(val.aadhaar_number, Boolean(val.id));
     if (aadhaarErr) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -126,13 +126,19 @@ export const cbProfileSchema = z
         path: ["phone_number"],
       });
     }
-    const hasStructLine = Boolean(val.address_line1?.trim() && val.city?.trim() && val.state?.trim() && val.pincode?.trim());
+    const hasStructLine = Boolean(
+      val.address_line1?.trim() &&
+        val.city?.trim() &&
+        val.district?.trim() &&
+        val.state?.trim() &&
+        val.pincode?.trim()
+    );
     const hasLegacyComplete = Boolean(val.complete_address?.trim() && val.complete_address.trim().length >= 5);
     if (!hasStructLine && !hasLegacyComplete) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Complete Address (Line 1, City, State, Pincode) is required",
-        path: ["address_line1"],
+        message: "Complete Address (Line 1, City, District, State, Pincode) is required",
+        path: ["district"],
       });
     }
   });
@@ -209,10 +215,10 @@ export const cbCreateOrAttachDealSchema = z
     customers: z.array(cbCustomerParticipantSchema).default([]),
   })
   .superRefine((val, ctx) => {
-    if (val.existing_deal_id && (!val.customers || val.customers.length === 0)) {
+    if (!val.customers || val.customers.length === 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Add at least one Buyer or Seller when attaching to an existing deal",
+        message: "Add at least one Buyer or Seller before saving the Deal",
         path: ["customers"],
       });
     }
@@ -354,13 +360,19 @@ export const cbClientFormSubmitSchema = z
         path: ["phone_number"],
       });
     }
-    const hasStruct = Boolean(val.address_line1?.trim() && val.city?.trim() && val.state?.trim() && val.pincode?.trim());
+    const hasStruct = Boolean(
+      val.address_line1?.trim() &&
+        val.city?.trim() &&
+        val.district?.trim() &&
+        val.state?.trim() &&
+        val.pincode?.trim()
+    );
     const hasLegacy = Boolean(val.complete_address?.trim() && val.complete_address.trim().length >= 5);
     if (!hasStruct && !hasLegacy) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Please enter Complete Address (Line 1, City, State, Pincode)",
-        path: ["address_line1"],
+        message: "Please enter Complete Address (Line 1, City, District, State, Pincode)",
+        path: ["district"],
       });
     }
   });

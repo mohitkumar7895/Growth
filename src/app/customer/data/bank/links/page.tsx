@@ -1,22 +1,28 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Ban,
   Check,
   CheckCircle2,
   Copy,
+  Download,
   Eye,
   Link2,
   Loader2,
+  Mail,
+  MessageSquare,
   Plus,
   RefreshCw,
+  Search,
   Share2,
   X,
 } from "lucide-react";
 import { useCustomerDataBank } from "@/context/CustomerDataBankContext";
 import { readAdminCacheJson } from "@/lib/adminCache";
 import type { CustomerBankFormLinkRow, CustomerBankSubmissionRow } from "@/types/customerBank";
+
+const PAGE_SIZE = 10;
 
 interface SimpleClientOption {
   id: number;
@@ -65,7 +71,27 @@ export default function GeneratedClientFormLinksPage() {
   } | null>(null);
 
   const [reviewing, setReviewing] = useState<CustomerBankSubmissionRow | null>(null);
+  const [reviewNotes, setReviewNotes] = useState("");
   const [reviewingAction, setReviewingAction] = useState(false);
+  const [dispatchInfo, setDispatchInfo] = useState<{
+    action: "Approved" | "Rejected";
+    message: string;
+    phone: string;
+    emailSent?: boolean;
+    email?: string | null;
+  } | null>(null);
+
+  // Links Table Search, Filter & Pagination (max 10 visible + tabs)
+  const [linkSearch, setLinkSearch] = useState("");
+  const [linkStatusFilter, setLinkStatusFilter] = useState("All");
+  const [linkTypeFilter, setLinkTypeFilter] = useState("All");
+  const [linkPage, setLinkPage] = useState(1);
+
+  // Submissions Table Search, Filter & Pagination (max 10 visible + tabs)
+  const [subSearch, setSubSearch] = useState("");
+  const [subStatusFilter, setSubStatusFilter] = useState("All");
+  const [subTypeFilter, setSubTypeFilter] = useState("All");
+  const [subPage, setSubPage] = useState(1);
 
   const loadAll = async () => {
     setLoading(true);
@@ -157,6 +183,92 @@ export default function GeneratedClientFormLinksPage() {
     await loadAll();
   };
 
+  const filteredLinks = useMemo(() => {
+    const q = linkSearch.trim().toLowerCase();
+    return links.filter((l) => {
+      if (linkStatusFilter !== "All" && l.status !== linkStatusFilter) return false;
+      if (linkTypeFilter !== "All" && l.target_type !== linkTypeFilter) return false;
+      if (!q) return true;
+      return [
+        l.token_prefix,
+        l.reference_code,
+        l.customer_code,
+        l.sales_person_code,
+        l.deal_code,
+        l.customer_name,
+        l.sales_person_name,
+        l.notes,
+        l.status,
+      ]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    });
+  }, [links, linkSearch, linkStatusFilter, linkTypeFilter]);
+
+  const linkTotalPages = Math.max(1, Math.ceil(filteredLinks.length / PAGE_SIZE));
+  const safeLinkPage = Math.min(linkPage, linkTotalPages);
+  const pagedLinks = useMemo(() => {
+    const start = (safeLinkPage - 1) * PAGE_SIZE;
+    return filteredLinks.slice(start, start + PAGE_SIZE);
+  }, [filteredLinks, safeLinkPage]);
+
+  const filteredSubmissions = useMemo(() => {
+    const q = subSearch.trim().toLowerCase();
+    return submissions.filter((s) => {
+      if (subStatusFilter !== "All" && s.review_status !== subStatusFilter) return false;
+      if (subTypeFilter !== "All" && s.target_type !== subTypeFilter) return false;
+      if (!q) return true;
+      return [
+        s.reference_code,
+        s.customer_code,
+        s.sales_person_code,
+        s.deal_code,
+        s.customer_name,
+        s.phone_number,
+        s.email_id,
+        s.review_status,
+      ]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    });
+  }, [submissions, subSearch, subStatusFilter, subTypeFilter]);
+
+  const subTotalPages = Math.max(1, Math.ceil(filteredSubmissions.length / PAGE_SIZE));
+  const safeSubPage = Math.min(subPage, subTotalPages);
+  const pagedSubmissions = useMemo(() => {
+    const start = (safeSubPage - 1) * PAGE_SIZE;
+    return filteredSubmissions.slice(start, start + PAGE_SIZE);
+  }, [filteredSubmissions, safeSubPage]);
+
+  const buildFallbackMessage = (
+    sub: CustomerBankSubmissionRow,
+    status: "Approved" | "Rejected",
+    notesText: string
+  ) => {
+    if (status === "Approved") {
+      return `Dear ${sub.customer_name}, your KYC submission (Ref: ${sub.reference_code}) with Growth Realtech has been APPROVED and added to our verified master records. Thank you!`;
+    }
+    const reason = notesText.trim()
+      ? ` Reason: ${notesText.trim()}.`
+      : " Please contact our Growth Realtech desk to submit corrected KYC details.";
+    return `Dear ${sub.customer_name}, your KYC submission (Ref: ${sub.reference_code}) with Growth Realtech was REJECTED.${reason}`;
+  };
+
+  const openReviewModal = (sub: CustomerBankSubmissionRow) => {
+    setReviewing(sub);
+    setReviewNotes(sub.review_notes || "");
+    if (sub.review_status === "Approved" || sub.review_status === "Rejected") {
+      setDispatchInfo({
+        action: sub.review_status,
+        message: buildFallbackMessage(sub, sub.review_status, sub.review_notes || ""),
+        phone: sub.phone_number || "",
+        email: sub.email_id || null,
+      });
+    } else {
+      setDispatchInfo(null);
+    }
+  };
+
   const handleSubmissionDecision = async (
     sub: CustomerBankSubmissionRow,
     action: "approve" | "reject"
@@ -166,23 +278,56 @@ export default function GeneratedClientFormLinksPage() {
       const res = await fetch("/api/customer/data/bank/submissions", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: sub.id, action }),
+        body: JSON.stringify({
+          id: sub.id,
+          action,
+          review_notes: reviewNotes.trim() || null,
+        }),
       });
       const d = await res.json();
       if (!res.ok) {
         notify(d.error || "Failed to process submission", "error");
         return;
       }
+      const nextStatus: "Approved" | "Rejected" = action === "approve" ? "Approved" : "Rejected";
       notify(
         action === "approve"
           ? `Approved! Profile ${d.customerCode || d.salesPersonCode || ""} saved.`
           : "Submission rejected."
       );
-      setReviewing(null);
+      setReviewing({ ...sub, review_status: nextStatus, review_notes: reviewNotes.trim() || null });
+      setDispatchInfo({
+        action: nextStatus,
+        message:
+          d.notificationMessage || buildFallbackMessage(sub, nextStatus, reviewNotes),
+        phone: sub.phone_number || "",
+        emailSent: Boolean(d.emailSent),
+        email: sub.email_id || null,
+      });
       await loadAll();
     } finally {
       setReviewingAction(false);
     }
+  };
+
+  const downloadLinksExcel = () => {
+    const p = new URLSearchParams({
+      type: "links",
+      q: linkSearch.trim(),
+      status: linkStatusFilter,
+      targetType: linkTypeFilter,
+    });
+    window.open(`/api/customer/data/bank/links/export?${p.toString()}`, "_blank");
+  };
+
+  const downloadSubmissionsExcel = () => {
+    const p = new URLSearchParams({
+      type: "submissions",
+      q: subSearch.trim(),
+      status: subStatusFilter,
+      targetType: subTypeFilter,
+    });
+    window.open(`/api/customer/data/bank/links/export?${p.toString()}`, "_blank");
   };
 
   return (
@@ -213,8 +358,61 @@ export default function GeneratedClientFormLinksPage() {
         )}
       </div>
 
-      {/* Links Table — Show Client Code / Sales Person Code instead of Deal & Unit */}
+      {/* Links Table — Search, Filter, Download & 10-row Paginated Tabs */}
       <div className="overflow-hidden rounded-xl border border-[#164B34]/15 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-[#F6F7F2]/60 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5">
+              <Search className="h-3.5 w-3.5 text-gray-400" />
+              <input
+                value={linkSearch}
+                onChange={(e) => {
+                  setLinkSearch(e.target.value);
+                  setLinkPage(1);
+                }}
+                placeholder="Search token, ref, code, name..."
+                className="w-48 bg-transparent text-xs outline-none"
+              />
+            </div>
+            <select
+              value={linkTypeFilter}
+              onChange={(e) => {
+                setLinkTypeFilter(e.target.value);
+                setLinkPage(1);
+              }}
+              className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#164B34]"
+            >
+              <option value="All">All Types</option>
+              <option value="client">Client Code</option>
+              <option value="sales_person">Sales Person Code</option>
+              <option value="deal_client">Deal KYC</option>
+            </select>
+            <select
+              value={linkStatusFilter}
+              onChange={(e) => {
+                setLinkStatusFilter(e.target.value);
+                setLinkPage(1);
+              }}
+              className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#164B34]"
+            >
+              <option value="All">All Statuses</option>
+              <option value="Generated">Generated</option>
+              <option value="Submitted">Submitted</option>
+              <option value="Approved">Approved</option>
+              <option value="Rejected">Rejected</option>
+              <option value="Revoked">Revoked</option>
+              <option value="Expired">Expired</option>
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={downloadLinksExcel}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#164B34]/25 bg-white px-3 py-1.5 text-xs font-semibold text-[#164B34] hover:bg-[#164B34] hover:text-white"
+          >
+            <Download className="h-3.5 w-3.5" /> Download (.xlsx)
+          </button>
+        </div>
+
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-[#0C3323] text-[10px] uppercase tracking-wider text-[#E0C796]">
@@ -234,14 +432,14 @@ export default function GeneratedClientFormLinksPage() {
                     Loading form links...
                   </td>
                 </tr>
-              ) : links.length === 0 ? (
+              ) : pagedLinks.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
-                    No generated form links yet.
+                    No form links match the current filter.
                   </td>
                 </tr>
               ) : (
-                links.map((l) => {
+                pagedLinks.map((l) => {
                   const codeDisplay =
                     l.customer_code ||
                     l.sales_person_code ||
@@ -321,19 +519,108 @@ export default function GeneratedClientFormLinksPage() {
             </tbody>
           </table>
         </div>
+
+        {/* Links Pagination Tabs (Max 10 Visible) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-[#F6F7F2]/50 px-4 py-2.5 text-xs">
+          <span className="text-gray-600">
+            Showing {pagedLinks.length} of {filteredLinks.length} link(s) · Max 10 per tab
+          </span>
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              disabled={safeLinkPage <= 1}
+              onClick={() => setLinkPage(Math.max(1, safeLinkPage - 1))}
+              className="rounded border bg-white px-2.5 py-1 font-semibold text-[#164B34] disabled:opacity-40"
+            >
+              Prev
+            </button>
+            {Array.from({ length: linkTotalPages }, (_, i) => i + 1).map((pg) => (
+              <button
+                key={pg}
+                type="button"
+                onClick={() => setLinkPage(pg)}
+                className={`rounded px-2.5 py-1 font-bold transition ${
+                  pg === safeLinkPage
+                    ? "bg-[#0C3323] text-[#E0C796]"
+                    : "border bg-white text-[#164B34] hover:bg-[#F6F7F2]"
+                }`}
+              >
+                {pg}
+              </button>
+            ))}
+            <button
+              type="button"
+              disabled={safeLinkPage >= linkTotalPages}
+              onClick={() => setLinkPage(Math.min(linkTotalPages, safeLinkPage + 1))}
+              className="rounded border bg-white px-2.5 py-1 font-semibold text-[#164B34] disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Submitted Responses Queue */}
       {can("customer_bank.submissions.review") && (
         <div className="overflow-hidden rounded-xl border border-[#164B34]/15 bg-white shadow-sm">
-          <div className="flex items-center justify-between border-b px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4">
             <div className="flex items-center gap-2">
               <Link2 className="h-4 w-4 text-[#C6A66C]" />
               <h3 className="font-editorial text-xl font-semibold text-[#0C3323]">
                 Client &amp; Sales Person Form Submissions ({submissions.length})
               </h3>
             </div>
+            <button
+              type="button"
+              onClick={downloadSubmissionsExcel}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#164B34]/25 bg-white px-3 py-1.5 text-xs font-semibold text-[#164B34] hover:bg-[#164B34] hover:text-white"
+            >
+              <Download className="h-3.5 w-3.5" /> Download (.xlsx)
+            </button>
           </div>
+
+          <div className="flex flex-wrap items-center gap-2 border-b bg-[#F6F7F2]/60 px-4 py-3">
+            <div className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5">
+              <Search className="h-3.5 w-3.5 text-gray-400" />
+              <input
+                value={subSearch}
+                onChange={(e) => {
+                  setSubSearch(e.target.value);
+                  setSubPage(1);
+                }}
+                placeholder="Search ref code, name, phone, email..."
+                className="w-52 bg-transparent text-xs outline-none"
+              />
+            </div>
+            <select
+              value={subTypeFilter}
+              onChange={(e) => {
+                setSubTypeFilter(e.target.value);
+                setSubPage(1);
+              }}
+              className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#164B34]"
+            >
+              <option value="All">All Types</option>
+              <option value="client">Client Code</option>
+              <option value="sales_person">Sales Person Code</option>
+              <option value="deal_client">Deal KYC</option>
+            </select>
+            <select
+              value={subStatusFilter}
+              onChange={(e) => {
+                setSubStatusFilter(e.target.value);
+                setSubPage(1);
+              }}
+              className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#164B34]"
+            >
+              <option value="All">All Statuses</option>
+              <option value="Submitted">Submitted</option>
+              <option value="Under Review">Under Review</option>
+              <option value="Approved">Approved</option>
+              <option value="Rejected">Rejected</option>
+            </select>
+          </div>
+
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#F6F7F2] text-[10px] uppercase text-gray-600">
@@ -346,15 +633,15 @@ export default function GeneratedClientFormLinksPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {submissions.length === 0 ? (
+                {pagedSubmissions.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="px-4 py-8 text-center text-gray-400">
-                      No submissions received yet.
+                      No submissions match the current filter.
                     </td>
                   </tr>
                 ) : (
-                  submissions.map((s) => (
-                    <tr key={s.id}>
+                  pagedSubmissions.map((s) => (
+                    <tr key={s.id} className="hover:bg-[#F6F7F2]/40">
                       <td className="px-4 py-3 font-mono font-bold text-[#0C3323]">
                         {s.reference_code}
                       </td>
@@ -372,14 +659,22 @@ export default function GeneratedClientFormLinksPage() {
                         </p>
                       </td>
                       <td className="px-4 py-3">
-                        <span className="rounded-full bg-[#F6F7F2] px-2.5 py-0.5 text-[10px] font-bold text-[#0C3323]">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                            s.review_status === "Approved"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : s.review_status === "Rejected"
+                              ? "bg-red-100 text-red-700"
+                              : "bg-[#F6F7F2] text-[#0C3323]"
+                          }`}
+                        >
                           {s.review_status}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">
                         <button
                           type="button"
-                          onClick={() => setReviewing(s)}
+                          onClick={() => openReviewModal(s)}
                           className="inline-flex items-center gap-1 rounded-lg bg-[#164B34] px-3 py-1.5 text-[11px] font-semibold text-white"
                         >
                           <Eye className="h-3 w-3" /> Review
@@ -390,6 +685,45 @@ export default function GeneratedClientFormLinksPage() {
                 )}
               </tbody>
             </table>
+          </div>
+
+          {/* Submissions Pagination Tabs (Max 10 Visible) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-[#F6F7F2]/50 px-4 py-2.5 text-xs">
+            <span className="text-gray-600">
+              Showing {pagedSubmissions.length} of {filteredSubmissions.length} submission(s) · Max 10 per tab
+            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                disabled={safeSubPage <= 1}
+                onClick={() => setSubPage(Math.max(1, safeSubPage - 1))}
+                className="rounded border bg-white px-2.5 py-1 font-semibold text-[#164B34] disabled:opacity-40"
+              >
+                Prev
+              </button>
+              {Array.from({ length: subTotalPages }, (_, i) => i + 1).map((pg) => (
+                <button
+                  key={pg}
+                  type="button"
+                  onClick={() => setSubPage(pg)}
+                  className={`rounded px-2.5 py-1 font-bold transition ${
+                    pg === safeSubPage
+                      ? "bg-[#0C3323] text-[#E0C796]"
+                      : "border bg-white text-[#164B34] hover:bg-[#F6F7F2]"
+                  }`}
+                >
+                  {pg}
+                </button>
+              ))}
+              <button
+                type="button"
+                disabled={safeSubPage >= subTotalPages}
+                onClick={() => setSubPage(Math.min(subTotalPages, safeSubPage + 1))}
+                className="rounded border bg-white px-2.5 py-1 font-semibold text-[#164B34] disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -469,7 +803,7 @@ export default function GeneratedClientFormLinksPage() {
                     checked={collectPan}
                     onChange={(e) => setCollectPan(e.target.checked)}
                   />
-                  <span>Collect PAN Number (Encrypted)</span>
+                  <span>Collect Mandatory PAN Number</span>
                 </label>
                 <label className="flex items-center gap-2">
                   <input
@@ -477,7 +811,7 @@ export default function GeneratedClientFormLinksPage() {
                     checked={collectAadhaar}
                     onChange={(e) => setCollectAadhaar(e.target.checked)}
                   />
-                  <span>Collect Aadhaar (Last 4 Digits Preferred)</span>
+                  <span>Collect Mandatory 12-Digit Aadhaar</span>
                 </label>
                 <label className="flex items-center gap-2">
                   <input
@@ -485,7 +819,7 @@ export default function GeneratedClientFormLinksPage() {
                     checked={requireOtp}
                     onChange={(e) => setRequireOtp(e.target.checked)}
                   />
-                  <span>Require OTP Verification</span>
+                  <span>Require Email OTP Verification</span>
                 </label>
                 <div>
                   <label className="mb-1 block font-semibold text-[#164B34]">Notes</label>
@@ -550,7 +884,13 @@ export default function GeneratedClientFormLinksPage() {
                   Review KYC Submission
                 </h3>
               </div>
-              <button type="button" onClick={() => setReviewing(null)}>
+              <button
+                type="button"
+                onClick={() => {
+                  setReviewing(null);
+                  setDispatchInfo(null);
+                }}
+              >
                 <X className="h-5 w-5 text-gray-400" />
               </button>
             </div>
@@ -567,30 +907,96 @@ export default function GeneratedClientFormLinksPage() {
               <p><strong>Father / Husband:</strong> {reviewing.father_husband_name || "—"}</p>
               <p><strong>Phone:</strong> {reviewing.phone_number}</p>
               <p><strong>Email:</strong> {reviewing.email_id || "—"}</p>
-              <p><strong>Gender / DOB:</strong> {reviewing.gender || "—"} / {reviewing.date_of_birth || "—"}</p>
-              <p><strong>PAN / Aadhaar:</strong> {reviewing.pan_masked || "—"} / {reviewing.aadhaar_masked || "—"}</p>
+              <p>
+                <strong>Gender / DOB:</strong> {reviewing.gender || "—"} /{" "}
+                {reviewing.date_of_birth ? String(reviewing.date_of_birth).slice(0, 10) : "—"}
+              </p>
+              <p>
+                <strong>PAN / Aadhaar:</strong> {reviewing.pan_masked || "—"} /{" "}
+                {reviewing.aadhaar_masked || "—"}
+              </p>
               <p><strong>Address:</strong> {reviewing.complete_address}</p>
             </div>
-            {reviewing.review_status !== "Approved" && reviewing.review_status !== "Rejected" && (
-              <div className="mt-5 flex justify-end gap-2 border-t pt-4">
-                <button
-                  type="button"
-                  disabled={reviewingAction}
-                  onClick={() => void handleSubmissionDecision(reviewing, "reject")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-4 py-2 text-xs font-semibold text-red-700"
-                >
-                  <Ban className="h-3.5 w-3.5" /> Reject
-                </button>
-                <button
-                  type="button"
-                  disabled={reviewingAction}
-                  onClick={() => void handleSubmissionDecision(reviewing, "approve")}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#164B34] px-4 py-2 text-xs font-semibold text-white"
-                >
-                  <Check className="h-3.5 w-3.5" /> Approve &amp; Save Profile
-                </button>
+
+            {reviewing.review_status !== "Approved" && reviewing.review_status !== "Rejected" ? (
+              <div className="mt-4 space-y-3 border-t pt-4">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#164B34]">
+                    Approval / Rejection Remarks (included in client message)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={reviewNotes}
+                    onChange={(e) => setReviewNotes(e.target.value)}
+                    placeholder="Optional approval note or rejection reason..."
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={reviewingAction}
+                    onClick={() => void handleSubmissionDecision(reviewing, "reject")}
+                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-100"
+                  >
+                    <Ban className="h-3.5 w-3.5" /> Reject
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reviewingAction}
+                    onClick={() => void handleSubmissionDecision(reviewing, "approve")}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#164B34] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0C3323]"
+                  >
+                    <Check className="h-3.5 w-3.5" /> Approve &amp; Save Profile
+                  </button>
+                </div>
               </div>
-            )}
+            ) : dispatchInfo ? (
+              <div className="mt-4 space-y-3 rounded-xl border border-[#164B34]/20 bg-[#F6F7F2] p-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-[#0C3323]">
+                    <MessageSquare className="h-3.5 w-3.5 text-[#C6A66C]" />
+                    Message to Send ({dispatchInfo.action})
+                  </span>
+                  {dispatchInfo.email && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#164B34]">
+                      <Mail className="h-3 w-3 text-[#C6A66C]" />
+                      {dispatchInfo.emailSent ? `Emailed to ${dispatchInfo.email}` : `Email: ${dispatchInfo.email}`}
+                    </span>
+                  )}
+                </div>
+                <textarea
+                  rows={3}
+                  value={dispatchInfo.message}
+                  onChange={(e) =>
+                    setDispatchInfo({ ...dispatchInfo, message: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs"
+                />
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(dispatchInfo.message);
+                      notify("Message copied!");
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border bg-white px-3 py-1.5 font-semibold text-[#0C3323]"
+                  >
+                    <Copy className="h-3.5 w-3.5" /> Copy Message
+                  </button>
+                  <a
+                    href={`https://wa.me/${dispatchInfo.phone.replace(/\D/g, "")}?text=${encodeURIComponent(
+                      dispatchInfo.message
+                    )}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3.5 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Send on WhatsApp
+                  </a>
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       )}

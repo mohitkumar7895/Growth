@@ -59,12 +59,12 @@ export async function ensureCustomerBankSchema(): Promise<void> {
 
   const promise = (async () => {
     try {
-      // Fast-path check for serverless/cold starts: skip DDL queries when schema v3 is already verified
+      // Fast-path check for serverless/cold starts: skip DDL queries when schema v4 is already verified
       try {
         const [flagRows] = await db.query(
           `SELECT setting_value FROM \`website_settings\` WHERE \`setting_key\` = 'cb_schema_version' LIMIT 1`
         );
-        if ((flagRows as Array<{ setting_value: string }>)[0]?.setting_value === "3") {
+        if ((flagRows as Array<{ setting_value: string }>)[0]?.setting_value === "4") {
           return;
         }
       } catch {
@@ -611,10 +611,38 @@ export async function ensureCustomerBankSchema(): Promise<void> {
         await safeAlterCb("ALTER TABLE `customer_bank_submissions` ADD COLUMN `pincode` VARCHAR(20) DEFAULT NULL");
       }
 
+      // Backfill any invalid/zero DOB values on customers & sales persons from matching submissions
+      try {
+        await db.query(`
+          UPDATE \`customer_bank_customers\` c
+          JOIN \`customer_bank_submissions\` s
+            ON (s.approved_customer_id = c.id OR s.customer_id = c.id)
+           AND s.date_of_birth IS NOT NULL
+           AND s.date_of_birth <> '0000-00-00'
+          SET c.date_of_birth = s.date_of_birth
+          WHERE c.date_of_birth IS NULL OR c.date_of_birth = '0000-00-00'
+        `);
+        await db.query(`
+          UPDATE \`customer_bank_sales_persons\` sp
+          JOIN \`customer_bank_submissions\` s
+            ON (s.approved_sales_person_id = sp.id OR s.sales_person_id = sp.id)
+           AND s.date_of_birth IS NOT NULL
+           AND s.date_of_birth <> '0000-00-00'
+          SET sp.date_of_birth = s.date_of_birth
+          WHERE sp.date_of_birth IS NULL OR sp.date_of_birth = '0000-00-00'
+        `);
+        await db.query(`UPDATE \`customer_bank_customers\` SET date_of_birth = NULL WHERE date_of_birth = '0000-00-00'`);
+        await db.query(`UPDATE \`customer_bank_sales_persons\` SET date_of_birth = NULL WHERE date_of_birth = '0000-00-00'`);
+        await db.query(`UPDATE \`customer_bank_submissions\` SET date_of_birth = NULL WHERE date_of_birth = '0000-00-00'`);
+        await db.query(`UPDATE \`customer_bank_deals\` SET deal_date = NULL WHERE deal_date = '0000-00-00'`);
+      } catch (repairErr) {
+        console.warn("[CustomerBankDB] Non-fatal DOB repair warning:", repairErr);
+      }
+
       await db.query(
         `INSERT INTO \`website_settings\` (\`setting_key\`, \`setting_group\`, \`setting_value\`, \`value_type\`)
-         VALUES ('cb_schema_version', 'customer_bank', '3', 'string')
-         ON DUPLICATE KEY UPDATE \`setting_value\` = '3'`
+         VALUES ('cb_schema_version', 'customer_bank', '4', 'string')
+         ON DUPLICATE KEY UPDATE \`setting_value\` = '4'`
       );
     } catch (err) {
       globalThis.cbSchemaPromise = undefined;

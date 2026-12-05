@@ -106,6 +106,8 @@ function DealsRegistryContent() {
       phone_number: string;
       email_id: string | null;
       photo_url?: string | null;
+      pan_masked?: string | null;
+      aadhaar_masked?: string | null;
     }>;
     salesPersons?: Array<{
       id: number;
@@ -1186,7 +1188,10 @@ function DealsRegistryContent() {
                           {p.customer_code} · {p.customer_name}
                         </strong>
                         <p className="mt-0.5 text-[11px] text-gray-500">
-                          {p.phone_number} {p.email_id ? `· ${p.email_id}` : ""}
+                          {p.phone_number}
+                          {p.email_id ? ` · ${p.email_id}` : ""}
+                          {p.pan_masked ? ` · PAN: ${p.pan_masked}` : ""}
+                          {p.aadhaar_masked ? ` · Aadhaar: ${p.aadhaar_masked}` : ""}
                         </p>
                       </div>
                     </div>
