@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { CheckCircle2, Loader2, Send, MessageCircle } from "lucide-react";
+import ConsentCheckboxes from "@/components/common/ConsentCheckboxes";
 import { BUDGET_RANGES, LOCATIONS, PURPOSES } from "@/types";
 
 interface EnquiryFormProps {
@@ -37,6 +38,8 @@ export default function EnquiryForm({
     budget_range: "Open to Options",
     purpose: "End Use",
     message: "",
+    consent: false,
+    marketing_consent: false,
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +49,10 @@ export default function EnquiryForm({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!form.consent) {
+      setError("Please read and agree to the Customer Declaration, Consent & Privacy Notice to continue.");
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await fetch("/api/public/enquiries", {
@@ -77,6 +84,8 @@ export default function EnquiryForm({
           budget_range: "Open to Options",
           purpose: "End Use",
           message: "",
+          consent: false,
+          marketing_consent: false,
         });
         onSuccess?.();
       }
@@ -255,6 +264,17 @@ export default function EnquiryForm({
           className={inputCls}
         />
       </div>
+
+      <ConsentCheckboxes
+        idPrefix={`enquiry-${sourcePage.replace(/[^a-zA-Z0-9]/g, "") || "home"}`}
+        dark={dark}
+        consentChecked={form.consent}
+        onConsentChange={(checked) => setForm((prev) => ({ ...prev, consent: checked }))}
+        marketingChecked={form.marketing_consent}
+        onMarketingChange={(checked) =>
+          setForm((prev) => ({ ...prev, marketing_consent: checked }))
+        }
+      />
 
       <button
         type="submit"

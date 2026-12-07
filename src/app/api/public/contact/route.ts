@@ -58,6 +58,8 @@ export async function POST(req: NextRequest) {
         Subject: d.subject || "General Advisory Inquiry",
         Location: d.location || "Noida",
         Message: d.message,
+        "Customer Consent": "Agreed (Privacy Notice)",
+        "Marketing Consent": d.marketing_consent ? "Yes (Opted In)" : "No",
       },
     });
 

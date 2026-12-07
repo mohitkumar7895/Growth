@@ -77,6 +77,8 @@ export async function POST(req: NextRequest) {
         Purpose: d.purpose || "Not specified",
         Message: d.message || "—",
         "Source Page": d.source_page || "/",
+        "Customer Consent": "Agreed (Privacy Notice)",
+        "Marketing Consent": d.marketing_consent ? "Yes (Opted In)" : "No",
       },
     });
 

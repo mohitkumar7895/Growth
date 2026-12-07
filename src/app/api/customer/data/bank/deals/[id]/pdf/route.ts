@@ -49,7 +49,9 @@ export async function GET(
 
     const [participants, salesPersons] = await Promise.all([
       query<Record<string, unknown>>(
-        `SELECT dc.customer_type, c.customer_code, c.customer_name, c.phone_number, c.email_id,
+        `SELECT dc.customer_type, c.customer_code, c.customer_name, c.father_husband_name, c.gender,
+                DATE_FORMAT(NULLIF(c.date_of_birth, '0000-00-00'), '%Y-%m-%d') AS date_of_birth,
+                c.phone_number, c.email_id,
                 c.pan_masked, c.pan_encrypted, c.aadhaar_masked, c.aadhaar_encrypted, c.aadhaar_last4, c.complete_address
          FROM customer_bank_deal_customers dc
          JOIN customer_bank_customers c ON c.id = dc.customer_id
@@ -58,7 +60,10 @@ export async function GET(
         [dealId]
       ),
       query<Record<string, unknown>>(
-        `SELECT sp.sales_person_code, sp.name, sp.phone_number, sp.email_id
+        `SELECT sp.sales_person_code, sp.name, sp.father_husband_name, sp.gender,
+                DATE_FORMAT(NULLIF(sp.date_of_birth, '0000-00-00'), '%Y-%m-%d') AS date_of_birth,
+                sp.phone_number, sp.email_id, sp.pan_masked, sp.pan_encrypted,
+                sp.aadhaar_masked, sp.aadhaar_encrypted, sp.aadhaar_last4, sp.complete_address
          FROM customer_bank_deal_sales_persons dsp
          JOIN customer_bank_sales_persons sp ON sp.id = dsp.sales_person_id
          WHERE dsp.deal_id = ?
@@ -89,6 +94,17 @@ export async function GET(
         name: String(sp.name),
         phone: sp.phone_number ? String(sp.phone_number) : null,
         email: sp.email_id ? String(sp.email_id) : null,
+        fatherHusbandName: sp.father_husband_name ? String(sp.father_husband_name) : null,
+        gender: sp.gender ? String(sp.gender) : null,
+        dateOfBirth: sp.date_of_birth ? String(sp.date_of_birth) : null,
+        panNumber:
+          decryptSensitiveText(sp.pan_encrypted as string | null) ||
+          (sp.pan_masked ? String(sp.pan_masked) : null),
+        aadhaarNumber:
+          decryptSensitiveText(sp.aadhaar_encrypted as string | null) ||
+          (sp.aadhaar_masked ? String(sp.aadhaar_masked) : null) ||
+          (sp.aadhaar_last4 ? `XXXX XXXX ${String(sp.aadhaar_last4)}` : null),
+        address: sp.complete_address ? String(sp.complete_address) : null,
       })),
       participants: participants.map((p) => {
         const panFull =
@@ -104,6 +120,9 @@ export async function GET(
           name: String(p.customer_name),
           phone: String(p.phone_number || ""),
           email: p.email_id ? String(p.email_id) : null,
+          fatherHusbandName: p.father_husband_name ? String(p.father_husband_name) : null,
+          gender: p.gender ? String(p.gender) : null,
+          dateOfBirth: p.date_of_birth ? String(p.date_of_birth) : null,
           panMasked: panFull,
           aadhaarMasked: aadhaarFull,
           address: p.complete_address ? String(p.complete_address) : null,

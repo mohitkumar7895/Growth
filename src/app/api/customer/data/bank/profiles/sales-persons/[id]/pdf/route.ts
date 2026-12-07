@@ -28,6 +28,7 @@ export async function GET(
               gender, DATE_FORMAT(NULLIF(date_of_birth, '0000-00-00'), '%Y-%m-%d') AS date_of_birth,
               pan_masked, pan_encrypted, aadhaar_last4, aadhaar_masked, aadhaar_encrypted,
               complete_address, phone_number, email_id, photo_url, is_active, is_archived,
+              city, district, state, pincode,
               DATE_FORMAT(created_at, '%Y-%m-%d %H:%i') AS created_at_fmt
        FROM customer_bank_sales_persons
        WHERE id = ? LIMIT 1`,
@@ -48,6 +49,16 @@ export async function GET(
               d.deal_type,
               DATE_FORMAT(NULLIF(d.deal_date, '0000-00-00'), '%Y-%m-%d') AS deal_date,
               d.deal_status,
+              d.complete_property_details,
+              DATE_FORMAT(d.created_at, '%Y-%m-%d %H:%i') AS deal_created_at,
+              (SELECT GROUP_CONCAT(CONCAT(dc2.customer_type, ': ', c2.customer_code, ' - ', c2.customer_name, ' (', c2.phone_number, ')') SEPARATOR ', ')
+                 FROM customer_bank_deal_customers dc2
+                 JOIN customer_bank_customers c2 ON c2.id = dc2.customer_id
+                WHERE dc2.deal_id = d.id AND dc2.is_archived = 0) AS other_participants,
+              (SELECT GROUP_CONCAT(CONCAT(sp2.sales_person_code, ' - ', sp2.name) SEPARATOR ', ')
+                 FROM customer_bank_deal_sales_persons dsp2
+                 JOIN customer_bank_sales_persons sp2 ON sp2.id = dsp2.sales_person_id
+                WHERE dsp2.deal_id = d.id) AS sales_person_names,
               DATE_FORMAT(d.created_at, '%Y-%m-%d') AS deal_created_date
        FROM customer_bank_deal_sales_persons dsp
        JOIN customer_bank_deals d ON d.id = dsp.deal_id
@@ -87,6 +98,10 @@ export async function GET(
       panNumber: panFull,
       aadhaarNumber: aadhaarFull,
       completeAddress: sp.complete_address ? String(sp.complete_address) : null,
+      city: sp.city ? String(sp.city) : null,
+      district: sp.district ? String(sp.district) : null,
+      state: sp.state ? String(sp.state) : null,
+      pincode: sp.pincode ? String(sp.pincode) : null,
       hasPhoto: Boolean(sp.photo_url),
       statusText: sp.is_archived ? "Archived" : Number(sp.is_active ?? 1) === 1 ? "Active" : "Inactive",
       createdAt: sp.created_at_fmt ? String(sp.created_at_fmt) : null,
@@ -105,6 +120,10 @@ export async function GET(
         dealType: String(d.deal_type || ""),
         dealStatus: String(d.deal_status || ""),
         dealDate: d.deal_date ? String(d.deal_date) : null,
+        propertyDetails: d.complete_property_details ? String(d.complete_property_details) : null,
+        createdAt: d.deal_created_at ? String(d.deal_created_at) : null,
+        salesPersons: d.sales_person_names ? String(d.sales_person_names) : null,
+        otherParticipants: d.other_participants ? String(d.other_participants) : null,
       })),
     });
 

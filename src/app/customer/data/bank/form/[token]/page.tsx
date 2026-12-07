@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import Link from "next/link";
+import ConsentCheckboxes from "@/components/common/ConsentCheckboxes";
 import {
   ShieldCheck,
   Lock,
@@ -80,6 +80,7 @@ export default function PublicClientBankFormPage() {
     pan_number: "",
     aadhaar_number: "",
     consent_given: false,
+    marketing_consent: false,
   });
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
@@ -749,22 +750,15 @@ export default function PublicClientBankFormPage() {
                   </div>
                 </div>
 
-                <label className="flex items-start gap-2.5 rounded-xl border border-[#164B34]/15 bg-[#F6F7F2] p-3.5 text-xs text-gray-700">
-                  <input
-                    type="checkbox"
-                    required
-                    checked={form.consent_given}
-                    onChange={(e) => setForm({ ...form, consent_given: e.target.checked })}
-                    className="mt-0.5 h-4 w-4 shrink-0 accent-[#123528]"
-                  />
-                  <span>
-                    I confirm these details are accurate for my property documentation with Growth Realtech and consent to encrypted processing in accordance with applicable Indian privacy &amp; UIDAI standards and the{" "}
-                    <Link href="/privacy-policy" target="_blank" className="font-semibold text-[#164B34] underline">
-                      Privacy Notice
-                    </Link>
-                    .
-                  </span>
-                </label>
+                <ConsentCheckboxes
+                  idPrefix="cb-form"
+                  consentChecked={form.consent_given}
+                  onConsentChange={(checked) => setForm({ ...form, consent_given: checked })}
+                  marketingChecked={form.marketing_consent}
+                  onMarketingChange={(checked) =>
+                    setForm({ ...form, marketing_consent: checked })
+                  }
+                />
 
                 {error && (
                   <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">

@@ -390,6 +390,7 @@ export const cbClientFormSubmitSchema = z
     pan_number: z.string().trim().min(10, "PAN Number is required (10 characters)").max(24),
     aadhaar_number: z.string().trim().min(12, "12-digit Aadhaar Number is required").max(32),
     consent_given: z.boolean().refine((v) => v === true, "Consent is required to submit"),
+    marketing_consent: z.boolean().optional().default(false),
     otp_verification_token: z.string().trim().max(160).optional().nullable(),
   })
   .superRefine((val, ctx) => {

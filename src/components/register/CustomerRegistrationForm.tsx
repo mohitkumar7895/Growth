@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import ConsentCheckboxes from "@/components/common/ConsentCheckboxes";
 import {
   Lock,
   CheckCircle2,
@@ -107,6 +107,7 @@ export default function CustomerRegistrationForm({
     address: "",
     details: "",
     consent: false,
+    marketing_consent: false,
   });
 
   const [otp, setOtp] = useState("");
@@ -518,6 +519,7 @@ export default function CustomerRegistrationForm({
           address: "",
           details: "",
           consent: false,
+          marketing_consent: false,
         });
         resetOtpState();
       }
@@ -1003,27 +1005,21 @@ export default function CustomerRegistrationForm({
             </div>
           </div>
 
-          {/* Consent */}
-          <div className="my-5 flex items-start gap-2.5 text-xs text-[#69776e]">
-            <input
-              id="reg-consent"
-              name="consent"
-              type="checkbox"
-              required
-              checked={form.consent}
-              onChange={(e) => {
-                setForm({ ...form, consent: e.target.checked });
+          {/* Customer Consent & Optional Marketing Consent */}
+          <div className="my-5">
+            <ConsentCheckboxes
+              idPrefix="reg"
+              consentChecked={form.consent}
+              onConsentChange={(checked) => {
+                setForm({ ...form, consent: checked });
                 if (invalidField === "consent") setInvalidField(null);
               }}
-              className="mt-0.5 h-4 w-4 shrink-0 accent-[#123528]"
+              marketingChecked={form.marketing_consent}
+              onMarketingChange={(checked) =>
+                setForm({ ...form, marketing_consent: checked })
+              }
+              invalidConsent={invalidField === "consent"}
             />
-            <label htmlFor="reg-consent" className="cursor-pointer leading-relaxed">
-              I agree that Growth Realtech may contact me by phone, SMS, WhatsApp or email regarding my property enquiry and log my registration date, time, and location co-ordinates. I have read the{" "}
-              <Link href="/privacy-policy" className="font-semibold text-[#123528] underline">
-                privacy notice
-              </Link>
-              .
-            </label>
           </div>
 
           {/* Status Message & Recorded Audit Stamp */}

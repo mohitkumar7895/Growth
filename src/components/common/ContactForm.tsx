@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { CheckCircle2, Loader2, Send, MessageCircle } from "lucide-react";
+import ConsentCheckboxes from "@/components/common/ConsentCheckboxes";
 
 export default function ContactForm() {
   const [form, setForm] = useState({
@@ -11,6 +12,8 @@ export default function ContactForm() {
     subject: "",
     location: "Noida",
     message: "",
+    consent: false,
+    marketing_consent: false,
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -20,6 +23,10 @@ export default function ContactForm() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!form.consent) {
+      setError("Please read and agree to the Customer Declaration, Consent & Privacy Notice to continue.");
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await fetch("/api/public/contact", {
@@ -40,6 +47,8 @@ export default function ContactForm() {
           subject: "",
           location: "Noida",
           message: "",
+          consent: false,
+          marketing_consent: false,
         });
       }
     } catch {
@@ -165,6 +174,16 @@ export default function ContactForm() {
           className="w-full rounded-lg border border-[#164B34]/20 bg-[#F6F7F2] px-4 py-3 text-sm focus:border-[#164B34] focus:bg-white focus:outline-none"
         />
       </div>
+
+      <ConsentCheckboxes
+        idPrefix="contact"
+        consentChecked={form.consent}
+        onConsentChange={(checked) => setForm((prev) => ({ ...prev, consent: checked }))}
+        marketingChecked={form.marketing_consent}
+        onMarketingChange={(checked) =>
+          setForm((prev) => ({ ...prev, marketing_consent: checked }))
+        }
+      />
 
       <button
         type="submit"

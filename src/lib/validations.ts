@@ -30,6 +30,13 @@ export const enquirySchema = z.object({
   purpose: z.string().max(80).optional().nullable(),
   message: z.string().max(2500).optional().nullable(),
   source_page: z.string().max(255).optional().nullable(),
+  consent: z
+    .boolean()
+    .refine(
+      (v) => v === true,
+      "Please agree to the Customer Declaration, Consent & Privacy Notice to continue"
+    ),
+  marketing_consent: z.boolean().optional().default(false),
 });
 
 export const contactSubmissionSchema = z.object({
@@ -44,6 +51,13 @@ export const contactSubmissionSchema = z.object({
   subject: z.string().trim().max(200).optional().nullable(),
   location: z.string().trim().max(120).optional().nullable(),
   message: z.string().trim().min(10, "Please share a brief message (at least 10 characters)").max(3000),
+  consent: z
+    .boolean()
+    .refine(
+      (v) => v === true,
+      "Please agree to the Customer Declaration, Consent & Privacy Notice to continue"
+    ),
+  marketing_consent: z.boolean().optional().default(false),
 });
 
 export const propertySchema = z.object({

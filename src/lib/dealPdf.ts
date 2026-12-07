@@ -6,6 +6,9 @@
 function sanitizePdfText(raw: string): string {
   return String(raw || "")
     .replace(/[\r\n]+/g, " ")
+    .replace(/[\u2014\u2013]/g, "-")
+    .replace(/[\u00B7\u2022]/g, "|")
+    .replace(/\u20B9/g, "Rs.")
     .replace(/[^\x20-\x7E]/g, " ")
     .replace(/\\/g, "\\\\")
     .replace(/\(/g, "\\(")
@@ -52,13 +55,27 @@ export interface DealPdfPayload {
   dealStatus: string;
   createdAt: string;
   remarks: string;
-  salesPersons: Array<{ code: string; name: string; phone?: string | null; email?: string | null }>;
+  salesPersons: Array<{
+    code: string;
+    name: string;
+    phone?: string | null;
+    email?: string | null;
+    fatherHusbandName?: string | null;
+    gender?: string | null;
+    dateOfBirth?: string | null;
+    panNumber?: string | null;
+    aadhaarNumber?: string | null;
+    address?: string | null;
+  }>;
   participants: Array<{
     role: string;
     code: string;
     name: string;
     phone: string;
     email?: string | null;
+    fatherHusbandName?: string | null;
+    gender?: string | null;
+    dateOfBirth?: string | null;
     panMasked?: string | null;
     aadhaarMasked?: string | null;
     address?: string | null;
@@ -167,12 +184,15 @@ export function generateDealSummaryPdf(payload: DealPdfPayload): Buffer {
     drawKeyValue("Sales Person(s)", "None assigned");
   } else {
     payload.salesPersons.forEach((sp, idx) => {
-      drawKeyValue(
-        `Sales Person ${idx + 1}`,
-        `${sp.code} — ${sp.name}`
-      );
-      drawKeyValue("   Phone Number", sp.phone || "—");
-      drawKeyValue("   Email ID", sp.email || "—");
+      ensureSpace(150);
+      drawKeyValue(`Sales Person ${idx + 1}`, `${sp.code} - ${sp.name}`);
+      drawKeyValue("   Father / Husband", sp.fatherHusbandName || "-");
+      drawKeyValue("   Phone Number", sp.phone || "-");
+      drawKeyValue("   Email ID", sp.email || "-");
+      drawKeyValue("   Gender / DOB", `${sp.gender || "-"} / ${sp.dateOfBirth || "-"}`);
+      drawKeyValue("   PAN Number", sp.panNumber || "-");
+      drawKeyValue("   Aadhaar Number", sp.aadhaarNumber || "-");
+      drawKeyValue("   Address", sp.address || "-");
     });
   }
 
@@ -181,22 +201,15 @@ export function generateDealSummaryPdf(payload: DealPdfPayload): Buffer {
     drawKeyValue("Participants", "No buyers/sellers linked yet");
   } else {
     payload.participants.forEach((p, idx) => {
-      ensureSpace(64);
-      drawKeyValue(
-        `${idx + 1}. ${p.role}`,
-        `${p.name} (${p.code})`
-      );
-      drawKeyValue("   Phone Number", p.phone || "—");
-      drawKeyValue("   Email ID", p.email || "—");
-      if (p.panMasked || p.aadhaarMasked) {
-        drawKeyValue(
-          "   KYC Details",
-          `PAN: ${p.panMasked || "—"} | Aadhaar: ${p.aadhaarMasked || "—"}`
-        );
-      }
-      if (p.address) {
-        drawKeyValue("   Address", p.address);
-      }
+      ensureSpace(150);
+      drawKeyValue(`${idx + 1}. ${p.role}`, `${p.name} (${p.code})`);
+      drawKeyValue("   Father / Husband", p.fatherHusbandName || "-");
+      drawKeyValue("   Phone Number", p.phone || "-");
+      drawKeyValue("   Email ID", p.email || "-");
+      drawKeyValue("   Gender / DOB", `${p.gender || "-"} / ${p.dateOfBirth || "-"}`);
+      drawKeyValue("   PAN Number", p.panMasked || "-");
+      drawKeyValue("   Aadhaar Number", p.aadhaarMasked || "-");
+      drawKeyValue("   Address", p.address || "-");
     });
   }
 
@@ -277,6 +290,10 @@ export interface Profile360PdfPayload {
   panNumber?: string | null;
   aadhaarNumber?: string | null;
   completeAddress?: string | null;
+  city?: string | null;
+  district?: string | null;
+  state?: string | null;
+  pincode?: string | null;
   hasPhoto?: boolean;
   statusText: string;
   createdAt?: string | null;
@@ -295,6 +312,10 @@ export interface Profile360PdfPayload {
     dealType: string;
     dealStatus: string;
     dealDate?: string | null;
+    propertyDetails?: string | null;
+    createdAt?: string | null;
+    salesPersons?: string | null;
+    otherParticipants?: string | null;
   }>;
 }
 
@@ -384,7 +405,11 @@ export function generateProfile360Pdf(payload: Profile360PdfPayload): Buffer {
   drawKeyValue("Date of Birth", payload.dateOfBirth || "—");
   drawKeyValue("PAN Number", payload.panNumber || "—");
   drawKeyValue("Aadhaar Number", payload.aadhaarNumber || "—");
-  drawKeyValue("Complete Address", payload.completeAddress || "—");
+  drawKeyValue("Complete Address", payload.completeAddress || "-");
+  drawKeyValue("City", payload.city || "-");
+  drawKeyValue("District", payload.district || "-");
+  drawKeyValue("State", payload.state || "-");
+  drawKeyValue("Pincode", payload.pincode || "-");
   drawKeyValue("Photo Uploaded", payload.hasPhoto ? "YES" : "NO");
   if (payload.createdAt) {
     drawKeyValue("Created At", payload.createdAt);
@@ -405,15 +430,19 @@ export function generateProfile360Pdf(payload: Profile360PdfPayload): Buffer {
     drawKeyValue("Deals", "No deals associated yet.");
   } else {
     payload.deals.forEach((d, idx) => {
-      ensureSpace(44);
+      ensureSpace(130);
       drawKeyValue(
         `${idx + 1}. ${d.dealCode}`,
-        `${d.projectName} — Unit ${d.unitNumber} | ${d.propertyType}${d.propertySize ? ` (${d.propertySize})` : ""}`
+        `${d.projectName} - Unit ${d.unitNumber} | ${d.propertyType}${d.propertySize ? ` (${d.propertySize})` : ""}`
       );
       drawKeyValue(
         "   Deal Info",
-        `${d.role ? `Role: ${d.role} | ` : ""}Type: ${d.dealType} | Status: ${d.dealStatus} | ATS Date: ${d.dealDate || "—"}`
+        `${d.role ? `Role: ${d.role} | ` : ""}Type: ${d.dealType} | Status: ${d.dealStatus} | ATS Date: ${d.dealDate || "-"}`
       );
+      drawKeyValue("   Property Details", d.propertyDetails || "-");
+      drawKeyValue("   Created At", d.createdAt || "-");
+      drawKeyValue("   Sales Person(s)", d.salesPersons || "-");
+      drawKeyValue("   Other Buyer/Seller", d.otherParticipants || "-");
     });
   }
 

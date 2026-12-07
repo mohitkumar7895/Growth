@@ -27,6 +27,7 @@ const customerRegistrationSchema = z.object({
   locationAccuracy: z.number().min(0).max(1_000_000).nullable().optional(),
   geoAddress: z.string().trim().max(500).nullable().optional(),
   consent: z.boolean().refine((v) => v === true, "Please provide consent to continue"),
+  marketing_consent: z.boolean().optional().default(false),
 });
 
 function getIstDateAndTime(now = new Date()): { date: string; time: string; display: string } {
@@ -230,6 +231,8 @@ export async function POST(req: NextRequest) {
           "Approximate Budget": d.budget,
           "Address / City": d.address || "—",
           "Additional Details": d.details || "—",
+          "Customer Consent": "Agreed (Privacy Notice)",
+          "Marketing Consent": d.marketing_consent ? "Yes (Opted In)" : "No",
         },
       }),
       sendCustomerThankYouEmail({
