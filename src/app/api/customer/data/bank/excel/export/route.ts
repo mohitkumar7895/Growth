@@ -5,6 +5,12 @@ import { requireCustomerBankUser } from "@/lib/auth";
 import { decryptSensitiveText } from "@/lib/crypto";
 import { ensureCustomerBankSchema, logCustomerBankAudit } from "@/lib/customerBankDb";
 import { apiError, getClientIp } from "@/lib/security";
+import {
+  addSalesRegisterDetailSheet,
+  filterSalesDeals,
+  loadAllSalesDeals,
+  parseSalesFilters,
+} from "@/lib/salesRegister";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -348,6 +354,22 @@ export async function GET(req: NextRequest) {
         cell.border = { bottom: { style: "thin", color: { argb: "FFE2E8E3" } } };
       });
     });
+
+    // =========================================================================
+    // Sheet 3: SALES REGISTER (deal-wise register for Monthly / Annual / Client / Project analysis)
+    // =========================================================================
+    if (!isTemplate) {
+      const salesFilters = parseSalesFilters(searchParams);
+      const salesDeals = filterSalesDeals(await loadAllSalesDeals(), {
+        ...salesFilters,
+        projectId:
+          salesFilters.projectId ?? (projectId && projectId !== "All" ? Number(projectId) : undefined),
+        dealType: salesFilters.dealType ?? (dealType && dealType !== "All" ? dealType : undefined),
+        dealStatus:
+          salesFilters.dealStatus ?? (dealStatus && dealStatus !== "All" ? dealStatus : undefined),
+      });
+      addSalesRegisterDetailSheet(wb, salesDeals);
+    }
 
     const buf = await wb.xlsx.writeBuffer();
     const today = new Intl.DateTimeFormat("en-CA", {

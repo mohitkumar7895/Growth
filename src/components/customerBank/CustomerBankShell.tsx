@@ -24,6 +24,7 @@ import {
   ClipboardList,
   Trash2,
   Link2,
+  TrendingUp,
 } from "lucide-react";
 import type { AdminSessionUser } from "@/lib/auth";
 import type { CustomerBankDropdownOption, CustomerBankProject } from "@/types/customerBank";
@@ -56,8 +57,10 @@ const NAV_LINKS: NavLink[] = [
   { label: "Create Deal", href: "/customer/data/bank/add", apiUrls: ["/api/customer/data/bank/dropdowns", "/api/customer/data/bank/projects?activeOnly=1", "/api/customer/data/bank/profiles/sales-persons?activeOnly=1"], icon: FilePlus2, permission: "customer_bank.create", section: "Deals" },
   { label: "Deal Register", href: "/customer/data/bank/deals", apiUrls: ["/api/customer/data/bank/deals"], icon: BriefcaseBusiness, permission: "customer_bank.view", section: "Display & Modify" },
   { label: "Client Register", href: "/customer/data/bank/client-register", apiUrls: ["/api/customer/data/bank/profiles/clients"], icon: ClipboardList, permission: "customer_bank.view", section: "Display & Modify" },
+  { label: "Sales Person Register", href: "/customer/data/bank/sales-person-register", apiUrls: ["/api/customer/data/bank/profiles/sales-persons?q="], icon: UserCheck, permission: "customer_bank.view", section: "Display & Modify" },
   { label: "Property & Unit Register", href: "/customer/data/bank/projects?view=register", apiUrls: ["/api/customer/data/bank/projects"], icon: Building2, permission: "customer_bank.view", section: "Display & Modify" },
   { label: "Client Data Bank", href: "/customer/data/bank/customers", apiUrls: ["/api/customer/data/bank/customers?page=1&pageSize=25&sortBy=deal_code&sortDir=desc"], icon: Users, permission: "customer_bank.view", section: "Display & Modify" },
+  { label: "Sales Register", href: "/customer/data/bank/sales-register", apiUrls: ["/api/customer/data/bank/sales-register?view=monthly"], icon: TrendingUp, permission: "customer_bank.view", section: "Display & Modify" },
   { label: "Delete / Mark Inactive", href: "/customer/data/bank/manage", apiUrls: ["/api/customer/data/bank/projects", "/api/customer/data/bank/profiles/clients", "/api/customer/data/bank/deals", "/api/customer/data/bank/profiles/sales-persons"], icon: Trash2, permission: "customer_bank.archive", section: "Governance" },
   { label: "Generated Client Form Links", href: "/customer/data/bank/links", apiUrls: ["/api/customer/data/bank/links", "/api/customer/data/bank/submissions"], icon: Link2, permission: "customer_bank.links.manage", section: "Governance", newWindow: true },
   { label: "Dropdowns & Settings", href: "/customer/data/bank/settings", apiUrls: ["/api/customer/data/bank/dropdowns"], icon: SlidersHorizontal, permission: "customer_bank.dropdowns.manage", section: "Governance" },

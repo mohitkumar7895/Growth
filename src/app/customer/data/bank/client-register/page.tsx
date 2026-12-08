@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { Edit3, Eye, Search } from "lucide-react";
+import { Edit3, Eye, FileText, Search, Download } from "lucide-react";
 import { useCustomerDataBank } from "@/context/CustomerDataBankContext";
 import { readAdminCacheJson } from "@/lib/adminCache";
 
@@ -89,6 +89,14 @@ export default function ClientRegisterPage() {
           >
             Search
           </button>
+          {can("customer_bank.excel.export") && (
+            <a
+              href={`/api/customer/data/bank/registers/export?type=clients&q=${encodeURIComponent(searchQ)}`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#C6A66C]/60 bg-[#0C3323] px-4 py-2 text-xs font-semibold text-[#E0C796] hover:bg-[#164B34]"
+            >
+              <Download className="h-3.5 w-3.5" /> Download Excel
+            </a>
+          )}
         </div>
       </div>
 
@@ -194,6 +202,15 @@ export default function ClientRegisterPage() {
                           >
                             <Eye className="h-3.5 w-3.5" /> View
                           </Link>
+                          <a
+                            href={`/api/customer/data/bank/customers/${c.id}/pdf`}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Download Customer 360 PDF"
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#F6F7F2] px-2.5 py-1.5 text-[11px] font-semibold text-[#164B34] hover:bg-[#164B34] hover:text-white"
+                          >
+                            <FileText className="h-3.5 w-3.5" /> PDF
+                          </a>
                           {can("customer_bank.edit") && (
                             <Link
                               href={`/customer/data/bank/edit/${c.id}`}

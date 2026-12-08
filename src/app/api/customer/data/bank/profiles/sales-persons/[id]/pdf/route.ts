@@ -4,6 +4,7 @@ import { requireCustomerBankUser } from "@/lib/auth";
 import { decryptSensitiveText } from "@/lib/crypto";
 import { ensureCustomerBankSchema, logCustomerBankAudit } from "@/lib/customerBankDb";
 import { generateProfile360Pdf } from "@/lib/dealPdf";
+import { loadPdfPhoto } from "@/lib/pdfPhoto";
 import { apiError, getClientIp } from "@/lib/security";
 
 export const runtime = "nodejs";
@@ -86,7 +87,10 @@ export async function GET(
       (sp.aadhaar_masked as string | null) ||
       (sp.aadhaar_last4 ? `XXXX XXXX ${String(sp.aadhaar_last4)}` : null);
 
+    const photo = await loadPdfPhoto(sp.photo_url ? String(sp.photo_url) : null);
+
     const pdfBuf = generateProfile360Pdf({
+      photo,
       kind: "SALES PERSON 360",
       profileCode: String(sp.sales_person_code),
       name: String(sp.name || ""),

@@ -55,7 +55,11 @@ export async function GET(req: NextRequest) {
               (SELECT COUNT(DISTINCT dsp.deal_id)
                FROM customer_bank_deal_sales_persons dsp
                JOIN customer_bank_deals d ON d.id = dsp.deal_id
-               WHERE dsp.sales_person_id = sp.id AND d.is_archived = 0) AS deals_count
+               WHERE dsp.sales_person_id = sp.id AND d.is_archived = 0) AS deals_count,
+              (SELECT DATE_FORMAT(MAX(COALESCE(NULLIF(d2.deal_date, '0000-00-00'), DATE(d2.created_at))), '%Y-%m-%d')
+                FROM customer_bank_deal_sales_persons dsp2
+                JOIN customer_bank_deals d2 ON d2.id = dsp2.deal_id
+                WHERE dsp2.sales_person_id = sp.id AND d2.is_archived = 0) AS last_deal_date
        FROM customer_bank_sales_persons sp
        ${where}
        ORDER BY sp.id DESC
