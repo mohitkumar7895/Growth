@@ -126,7 +126,7 @@ export async function middleware(request: NextRequest) {
           return applyNoIndex(NextResponse.redirect(new URL(target, request.url)));
         }
       }
-      return applyNoIndex(NextResponse.next());
+      return applyNoIndex(NextResponse.next({ request: { headers: reqHeaders } }));
     }
 
     if (!token) {
@@ -143,7 +143,7 @@ export async function middleware(request: NextRequest) {
           NextResponse.redirect(new URL("/customer/data/bank", request.url))
         );
       }
-      return applyNoIndex(NextResponse.next());
+      return applyNoIndex(NextResponse.next({ request: { headers: reqHeaders } }));
     }
 
     const loginUrl = new URL("/admin/login", request.url);

@@ -81,6 +81,7 @@ const CHART_COLORS = ["#164B34", "#C6A66C", "#246C49", "#0C3323", "#E0C796", "#4
 export default function AdminDashboardPage() {
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [exportFrom, setExportFrom] = useState("");
   const [exportTo, setExportTo] = useState("");
 
@@ -93,17 +94,47 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     fetch("/api/admin/dashboard")
-      .then((r) => r.json())
-      .then((d) => setData(d))
+      .then(async (r) => {
+        const d = await r.json().catch(() => null);
+        if (!r.ok || !d?.kpis) {
+          setLoadError(d?.error || "Unable to load Admin dashboard.");
+          return;
+        }
+        setData(d);
+      })
+      .catch(() => setLoadError("Network error while loading Admin dashboard."))
       .finally(() => setLoading(false));
   }, []);
 
-  if (loading || !data) {
+  if (loading) {
     return (
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {Array.from({ length: 8 }).map((_, i) => (
           <div key={i} className="h-28 animate-pulse rounded-xl bg-white p-5 shadow-sm" />
         ))}
+      </div>
+    );
+  }
+
+  if (loadError || !data?.kpis) {
+    return (
+      <div className="mx-auto max-w-lg rounded-2xl border border-amber-200 bg-white p-6 text-center shadow-sm">
+        <p className="font-semibold text-[#0C3323]">{loadError || "Session unavailable."}</p>
+        <div className="mt-4 flex justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-lg bg-[#164B34] px-4 py-2 text-xs font-semibold text-white"
+          >
+            Retry
+          </button>
+          <Link
+            href="/admin/login"
+            className="rounded-lg border border-gray-300 px-4 py-2 text-xs font-semibold text-gray-700"
+          >
+            Go to Admin Login
+          </Link>
+        </div>
       </div>
     );
   }

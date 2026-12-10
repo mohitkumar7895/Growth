@@ -142,7 +142,11 @@ async function resolveSessionUserByCookie(
   const decoded = await verifySessionToken(token);
   if (!decoded) return null;
 
-  await ensureCustomerBankSchema();
+  try {
+    await ensureCustomerBankSchema();
+  } catch (schemaErr) {
+    console.error("[Auth] Schema ensure warning:", schemaErr);
+  }
 
   const now = Date.now();
   const cached = authCache.get(decoded.id);
@@ -154,7 +158,7 @@ async function resolveSessionUserByCookie(
     return cached.user;
   }
 
-  const admin = await queryOne<{
+  let admin: {
     id: number;
     name: string;
     username: string | null;
@@ -166,39 +170,52 @@ async function resolveSessionUserByCookie(
     is_active: number;
     must_change_password: number;
     session_version: number;
-  }>(
-    `SELECT a.id, a.name, a.username, a.email, a.role_id, a.avatar_url, a.is_active,
-            COALESCE(a.must_change_password, 0) AS must_change_password,
-            COALESCE(a.session_version, 1) AS session_version,
-            r.slug AS role_slug, r.name AS role_name
-     FROM admins a
-     JOIN roles r ON r.id = a.role_id
-     WHERE a.id = ? AND a.is_active = 1
-     LIMIT 1`,
-    [decoded.id]
-  );
+  } | null = null;
+
+  try {
+    admin = await queryOne(
+      `SELECT a.id, a.name, a.username, a.email, a.role_id, a.avatar_url, a.is_active,
+              COALESCE(a.must_change_password, 0) AS must_change_password,
+              COALESCE(a.session_version, 1) AS session_version,
+              r.slug AS role_slug, r.name AS role_name
+       FROM admins a
+       JOIN roles r ON r.id = a.role_id
+       WHERE a.id = ? AND a.is_active = 1
+       LIMIT 1`,
+      [decoded.id]
+    );
+  } catch (err) {
+    console.error("[Auth] Admin lookup error:", err);
+    return null;
+  }
 
   if (!admin || Number(admin.session_version) !== Number(decoded.sv)) {
     authCache.delete(decoded.id);
     return null;
   }
 
-  const [rolePermRows, userOverrideRows] = await Promise.all([
-    query<{ slug: string }>(
-      `SELECT p.slug
-       FROM permissions p
-       JOIN role_permissions rp ON rp.permission_id = p.id
-       WHERE rp.role_id = ?`,
-      [admin.role_id]
-    ),
-    query<{ slug: string; effect: "allow" | "deny" }>(
-      `SELECT p.slug, aup.effect
-       FROM admin_user_permissions aup
-       JOIN permissions p ON p.id = aup.permission_id
-       WHERE aup.admin_id = ?`,
-      [admin.id]
-    ),
-  ]);
+  let rolePermRows: Array<{ slug: string }> = [];
+  let userOverrideRows: Array<{ slug: string; effect: "allow" | "deny" }> = [];
+  try {
+    [rolePermRows, userOverrideRows] = await Promise.all([
+      query<{ slug: string }>(
+        `SELECT p.slug
+         FROM permissions p
+         JOIN role_permissions rp ON rp.permission_id = p.id
+         WHERE rp.role_id = ?`,
+        [admin.role_id]
+      ),
+      query<{ slug: string; effect: "allow" | "deny" }>(
+        `SELECT p.slug, aup.effect
+         FROM admin_user_permissions aup
+         JOIN permissions p ON p.id = aup.permission_id
+         WHERE aup.admin_id = ?`,
+        [admin.id]
+      ).catch(() => []),
+    ]);
+  } catch (permErr) {
+    console.error("[Auth] Permissions lookup warning:", permErr);
+  }
 
   const permSet = new Set(rolePermRows.map((p) => p.slug));
   for (const ov of userOverrideRows) {

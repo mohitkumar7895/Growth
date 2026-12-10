@@ -3,12 +3,20 @@ import { getWebsiteSettings } from "@/services/siteData";
 import { buildOrganizationJsonLd } from "@/lib/seo";
 import "./globals.css";
 
+function safeMetadataBase(raw?: string): URL {
+  const candidate = (raw || "").trim() || "http://localhost:3000";
+  const normalized = /^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`;
+  try {
+    return new URL(normalized);
+  } catch {
+    return new URL("http://localhost:3000");
+  }
+}
+
 export async function generateMetadata(): Promise<Metadata> {
   const settings = await getWebsiteSettings();
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
-
   return {
-    metadataBase: new URL(siteUrl),
+    metadataBase: safeMetadataBase(process.env.NEXT_PUBLIC_SITE_URL),
     title: {
       default: settings.global_meta_title || "Growth Realtech | Real Estate Consulting Noida",
       template: `%s | ${settings.site_name || "Growth Realtech"}`,

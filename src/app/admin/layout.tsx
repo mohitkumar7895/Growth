@@ -1,8 +1,9 @@
 import React from "react";
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getCurrentAdmin } from "@/lib/auth";
-import { getWebsiteSettings } from "@/services/siteData";
+import { DEFAULT_SETTINGS, getWebsiteSettings } from "@/services/siteData";
 import AdminShell from "@/components/admin/AdminShell";
 
 export const dynamic = "force-dynamic";
@@ -16,9 +17,19 @@ export default async function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const admin = await getCurrentAdmin();
+  const hdrs = await headers();
+  const pathname = hdrs.get("x-cb-pathname") || "";
+  const isLogin = pathname === "/admin/login";
+
+  const [admin, settings] = await Promise.all([
+    getCurrentAdmin().catch(() => null),
+    getWebsiteSettings().catch(() => DEFAULT_SETTINGS),
+  ]);
 
   if (!admin) {
+    if (!isLogin && pathname.startsWith("/admin")) {
+      redirect(`/admin/login?redirect=${encodeURIComponent(pathname)}`);
+    }
     return <>{children}</>;
   }
 
@@ -26,7 +37,6 @@ export default async function AdminLayout({
     redirect("/customer/data/bank");
   }
 
-  const settings = await getWebsiteSettings();
   return (
     <AdminShell
       admin={admin}

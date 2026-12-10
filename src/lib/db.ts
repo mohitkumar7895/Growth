@@ -12,11 +12,11 @@ const poolConfig: mysql.PoolOptions = {
   password: process.env.DB_PASSWORD || "",
   database: process.env.DB_NAME || "growth",
   waitForConnections: true,
-  connectionLimit: 24,
-  maxIdle: 12,
-  idleTimeout: 60_000,
+  connectionLimit: 12,
+  maxIdle: 4,
+  idleTimeout: 20_000,
   queueLimit: 100,
-  connectTimeout: 5000,
+  connectTimeout: 10_000,
   enableKeepAlive: true,
   keepAliveInitialDelay: 10_000,
   charset: "utf8mb4",
@@ -27,12 +27,34 @@ export const db: mysql.Pool =
 
 globalThis.mysqlPool = db;
 
+function isTransientDbError(err: unknown): boolean {
+  const code = String((err as { code?: string })?.code || "");
+  const msg = String((err as { message?: string })?.message || "");
+  return (
+    code === "PROTOCOL_CONNECTION_LOST" ||
+    code === "ECONNRESET" ||
+    code === "ETIMEDOUT" ||
+    code === "EPIPE" ||
+    code === "PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR" ||
+    msg.includes("closed state") ||
+    msg.includes("Connection lost")
+  );
+}
+
 export async function query<T = unknown>(
   sql: string,
   params: unknown[] = []
 ): Promise<T[]> {
-  const [rows] = await db.execute(sql, params as never);
-  return rows as T[];
+  try {
+    const [rows] = await db.execute(sql, params as never);
+    return rows as T[];
+  } catch (err) {
+    if (isTransientDbError(err)) {
+      const [rows] = await db.execute(sql, params as never);
+      return rows as T[];
+    }
+    throw err;
+  }
 }
 
 export async function queryOne<T = unknown>(
@@ -47,8 +69,16 @@ export async function execute(
   sql: string,
   params: unknown[] = []
 ): Promise<mysql.ResultSetHeader> {
-  const [result] = await db.execute(sql, params as never);
-  return result as mysql.ResultSetHeader;
+  try {
+    const [result] = await db.execute(sql, params as never);
+    return result as mysql.ResultSetHeader;
+  } catch (err) {
+    if (isTransientDbError(err)) {
+      const [result] = await db.execute(sql, params as never);
+      return result as mysql.ResultSetHeader;
+    }
+    throw err;
+  }
 }
 
 declare global {
