@@ -87,47 +87,45 @@ async function safeOne<T>(fn: () => Promise<T | null>): Promise<T | null> {
 
 const fetchSettingsCached = unstable_cache(
   async (): Promise<WebsiteSettingsMap> => {
-    try {
-      const rows = await query<{ setting_key: string; setting_value: string | null }>(
-        "SELECT setting_key, setting_value FROM website_settings"
-      );
-      const map: WebsiteSettingsMap = { ...DEFAULT_SETTINGS };
-      for (const row of rows) {
-        if (row.setting_value !== null) {
-          map[row.setting_key] = row.setting_value;
-        }
+    const rows = await query<{ setting_key: string; setting_value: string | null }>(
+      "SELECT setting_key, setting_value FROM website_settings"
+    );
+    const map: WebsiteSettingsMap = { ...DEFAULT_SETTINGS };
+    for (const row of rows) {
+      if (row.setting_value !== null) {
+        map[row.setting_key] = row.setting_value;
       }
-      return map;
-    } catch {
-      return { ...DEFAULT_SETTINGS };
     }
+    return map;
   },
   ["website-settings"],
   CACHE_OPTS
 );
 
 export async function getWebsiteSettings(): Promise<WebsiteSettingsMap> {
-  return fetchSettingsCached();
+  try {
+    return await fetchSettingsCached();
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
 }
 
 const fetchNavigationCached = unstable_cache(
   async (location: string, activeOnly: boolean): Promise<NavigationItem[]> => {
-    return safeList(() => {
-      const conditions: string[] = [];
-      const params: unknown[] = [];
-      if (location !== "ALL") {
-        conditions.push("location = ?");
-        params.push(location);
-      }
-      if (activeOnly) {
-        conditions.push("is_active = 1");
-      }
-      const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
-      return query<NavigationItem>(
-        `SELECT * FROM navigation_menus ${where} ORDER BY sort_order ASC, id ASC`,
-        params
-      );
-    });
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (location !== "ALL") {
+      conditions.push("location = ?");
+      params.push(location);
+    }
+    if (activeOnly) {
+      conditions.push("is_active = 1");
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+    return query<NavigationItem>(
+      `SELECT * FROM navigation_menus ${where} ORDER BY sort_order ASC, id ASC`,
+      params
+    );
   },
   ["navigation-menus"],
   CACHE_OPTS
@@ -137,19 +135,17 @@ export async function getNavigationMenus(
   location?: NavigationItem["location"],
   activeOnly = true
 ): Promise<NavigationItem[]> {
-  return fetchNavigationCached(location || "ALL", activeOnly);
+  return safeList(() => fetchNavigationCached(location || "ALL", activeOnly));
 }
 
 const fetchHomepageSectionsCached = unstable_cache(
   async (includeHidden: boolean): Promise<HomepageSection[]> => {
-    return safeList(() => {
-      const where = includeHidden
-        ? ""
-        : "WHERE is_visible = 1 AND status = 'published'";
-      return query<HomepageSection>(
-        `SELECT * FROM homepage_sections ${where} ORDER BY sort_order ASC, id ASC`
-      );
-    });
+    const where = includeHidden
+      ? ""
+      : "WHERE is_visible = 1 AND status = 'published'";
+    return query<HomepageSection>(
+      `SELECT * FROM homepage_sections ${where} ORDER BY sort_order ASC, id ASC`
+    );
   },
   ["homepage-sections"],
   CACHE_OPTS
@@ -158,17 +154,15 @@ const fetchHomepageSectionsCached = unstable_cache(
 export async function getHomepageSections(
   includeHidden = false
 ): Promise<HomepageSection[]> {
-  return fetchHomepageSectionsCached(includeHidden);
+  return safeList(() => fetchHomepageSectionsCached(includeHidden));
 }
 
 const fetchCategoriesCached = unstable_cache(
   async (activeOnly: boolean): Promise<PropertyCategory[]> => {
-    return safeList(() => {
-      const where = activeOnly ? "WHERE is_active = 1" : "";
-      return query<PropertyCategory>(
-        `SELECT * FROM property_categories ${where} ORDER BY sort_order ASC, id ASC`
-      );
-    });
+    const where = activeOnly ? "WHERE is_active = 1" : "";
+    return query<PropertyCategory>(
+      `SELECT * FROM property_categories ${where} ORDER BY sort_order ASC, id ASC`
+    );
   },
   ["property-categories"],
   CACHE_OPTS
@@ -177,7 +171,7 @@ const fetchCategoriesCached = unstable_cache(
 export async function getPropertyCategories(
   activeOnly = true
 ): Promise<PropertyCategory[]> {
-  return fetchCategoriesCached(activeOnly);
+  return safeList(() => fetchCategoriesCached(activeOnly));
 }
 
 export interface PropertyFilterParams {
