@@ -65,7 +65,7 @@ export async function query<T = unknown>(
   params: unknown[] = []
 ): Promise<T[]> {
   return withRetry(async () => {
-    const [rows] = await db.execute(sql, params as never);
+    const [rows] = await db.query(sql, params as never);
     return rows as T[];
   });
 }
@@ -83,7 +83,7 @@ export async function execute(
   params: unknown[] = []
 ): Promise<mysql.ResultSetHeader> {
   return withRetry(async () => {
-    const [result] = await db.execute(sql, params as never);
+    const [result] = await db.query(sql, params as never);
     return result as mysql.ResultSetHeader;
   });
 }
