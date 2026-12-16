@@ -116,17 +116,10 @@ export async function middleware(request: NextRequest) {
   // 3. Existing Admin CMS routes (/admin*)
   if (pathname.startsWith("/admin")) {
     if (pathname === "/admin/login") {
-      if (token) {
-        const verified = await verifyHs256JwtEdge(token);
-        if (verified.valid) {
-          const target =
-            verified.role === "customer_data_bank_user"
-              ? "/customer/data/bank"
-              : "/admin";
-          return applyNoIndex(NextResponse.redirect(new URL(target, request.url)));
-        }
-      }
-      return applyNoIndex(NextResponse.next({ request: { headers: reqHeaders } }));
+      // Do not redirect to /admin in Edge middleware without DB verification:
+      // if getCurrentAdmin() fails (e.g. session_version mismatch), /admin redirects
+      // back to /admin/login, causing ERR_TOO_MANY_REDIRECTS.
+      return applyNoIndex(NextResponse.next({ request: { headers: reqHeaders } }), true);
     }
 
     if (!token) {
