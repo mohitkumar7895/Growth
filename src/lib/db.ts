@@ -12,9 +12,9 @@ const poolConfig: mysql.PoolOptions = {
   password: process.env.DB_PASSWORD || "",
   database: process.env.DB_NAME || "growth",
   waitForConnections: true,
-  connectionLimit: 12,
-  maxIdle: 4,
-  idleTimeout: 20_000,
+  connectionLimit: process.env.VERCEL ? 3 : 10,
+  maxIdle: process.env.VERCEL ? 1 : 3,
+  idleTimeout: 15_000,
   queueLimit: 100,
   connectTimeout: 10_000,
   enableKeepAlive: true,
@@ -35,26 +35,39 @@ function isTransientDbError(err: unknown): boolean {
     code === "ECONNRESET" ||
     code === "ETIMEDOUT" ||
     code === "EPIPE" ||
+    code === "ECONNREFUSED" ||
+    code === "ER_CON_COUNT_ERROR" ||
     code === "PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR" ||
     msg.includes("closed state") ||
-    msg.includes("Connection lost")
+    msg.includes("Connection lost") ||
+    msg.includes("Too many connections")
   );
+}
+
+async function withRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientDbError(err) || attempt === retries) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
+    }
+  }
+  throw lastErr;
 }
 
 export async function query<T = unknown>(
   sql: string,
   params: unknown[] = []
 ): Promise<T[]> {
-  try {
+  return withRetry(async () => {
     const [rows] = await db.execute(sql, params as never);
     return rows as T[];
-  } catch (err) {
-    if (isTransientDbError(err)) {
-      const [rows] = await db.execute(sql, params as never);
-      return rows as T[];
-    }
-    throw err;
-  }
+  });
 }
 
 export async function queryOne<T = unknown>(
@@ -69,16 +82,10 @@ export async function execute(
   sql: string,
   params: unknown[] = []
 ): Promise<mysql.ResultSetHeader> {
-  try {
+  return withRetry(async () => {
     const [result] = await db.execute(sql, params as never);
     return result as mysql.ResultSetHeader;
-  } catch (err) {
-    if (isTransientDbError(err)) {
-      const [result] = await db.execute(sql, params as never);
-      return result as mysql.ResultSetHeader;
-    }
-    throw err;
-  }
+  });
 }
 
 declare global {

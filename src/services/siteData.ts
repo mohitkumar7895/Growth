@@ -69,10 +69,20 @@ export const DEFAULT_SETTINGS: WebsiteSettingsMap = {
 
 const CACHE_OPTS = { tags: [SITE_CACHE_TAG], revalidate: 300 };
 
-async function safeList<T>(fn: () => Promise<T[]>): Promise<T[]> {
+const lastGoodList = new Map<string, unknown[]>();
+
+async function safeList<T>(fn: () => Promise<T[]>, fallbackKey?: string): Promise<T[]> {
   try {
-    return await fn();
-  } catch {
+    const res = await fn();
+    if (fallbackKey && res.length > 0) {
+      lastGoodList.set(fallbackKey, res);
+    }
+    return res;
+  } catch (err) {
+    console.error("[siteData] safeList DB error:", err);
+    if (fallbackKey && lastGoodList.has(fallbackKey)) {
+      return lastGoodList.get(fallbackKey) as T[];
+    }
     return [];
   }
 }
@@ -80,7 +90,8 @@ async function safeList<T>(fn: () => Promise<T[]>): Promise<T[]> {
 async function safeOne<T>(fn: () => Promise<T | null>): Promise<T | null> {
   try {
     return await fn();
-  } catch {
+  } catch (err) {
+    console.error("[siteData] safeOne DB error:", err);
     return null;
   }
 }
