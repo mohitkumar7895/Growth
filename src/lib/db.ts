@@ -6,11 +6,11 @@ declare global {
 }
 
 const poolConfig: mysql.PoolOptions = {
-  host: process.env.DB_HOST || "127.0.0.1",
-  port: Number(process.env.DB_PORT || 3306),
-  user: process.env.DB_USER || "root",
+  host: (process.env.DB_HOST || "127.0.0.1").trim(),
+  port: Number((process.env.DB_PORT || "3306").trim()),
+  user: (process.env.DB_USER || "root").trim(),
   password: process.env.DB_PASSWORD || "",
-  database: process.env.DB_NAME || "growth",
+  database: (process.env.DB_NAME || "growth").trim(),
   waitForConnections: true,
   connectionLimit: process.env.VERCEL ? 3 : 10,
   maxIdle: process.env.VERCEL ? 1 : 3,
